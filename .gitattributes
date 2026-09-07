@@ -1,0 +1,15 @@
+# Source snapshot: normalize text and do not inherit content filters.
+* text=auto -filter
+*.h text eol=lf
+*.cpp text eol=lf
+*.inl text eol=lf
+*.cs text eol=lf
+*.ini text eol=lf
+*.json text eol=lf
+*.uproject text eol=lf
+*.uplugin text eol=lf
+*.md text eol=lf
+*.ps1 text eol=lf
+.gitignore text eol=lf
+.gitattributes text eol=lf
+LICENSE text eol=lf

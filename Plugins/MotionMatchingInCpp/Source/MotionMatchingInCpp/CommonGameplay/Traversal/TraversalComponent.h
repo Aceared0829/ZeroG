@@ -1,0 +1,104 @@
+﻿#pragma once
+
+#include "CoreMinimal.h"
+#include "Components/ActorComponent.h"
+
+#include "Kismet/KismetSystemLibrary.h"
+
+#include "MotionMatchingInCpp/CommonGameplay/Player/Data/TraversalStructs.h"
+
+#include "TraversalComponent.generated.h"
+
+class UChooserTable;
+class UPlayMontageHelpers;
+
+DECLARE_LOG_CATEGORY_EXTERN(LogTraversalComponent, Log, All);
+
+UCLASS(ClassGroup = (Custom), meta = (BlueprintSpawnableComponent))
+class MOTIONMATCHINGINCPP_API UTraversalComponent : public UActorComponent
+{
+	GENERATED_BODY()
+
+public:
+	UTraversalComponent();
+
+protected:
+	virtual void BeginPlay() override;
+
+public:
+	virtual void TickComponent(float DeltaTime, ELevelTick TickType,
+	                           FActorComponentTickFunction* ThisTickFunction) override;
+
+public:
+	UFUNCTION(BlueprintCallable, Category="默认")
+	void PerformTraversalAction();
+	
+	UFUNCTION(BlueprintCallable,Server, Reliable, Category="默认")
+	void ServerPerformTraversalAction(const FTraversalCheckResult& ATraversalResult);
+	
+	UFUNCTION(BlueprintCallable, NetMulticast, Reliable, Category="默认")
+	void ClientPerformTraversalAction(const FTraversalCheckResult& ATraversalResult);
+	
+	UFUNCTION(BlueprintCallable, Category="默认")
+	void TryTraversalAction(FTraversalCheckInputs Inputs, TEnumAsByte<EDrawDebugTrace::Type> DebugType,
+	                        bool& TraversalCheckFailed, bool& MontageSelectionFailed);
+
+	UFUNCTION(BlueprintCallable, Category="默认")
+	void SetWarpTargets();
+
+	UFUNCTION(BlueprintCallable)
+	void SetMovementMode(TEnumAsByte<EMovementMode> NewMovementMode);
+	
+	UFUNCTION(BlueprintCallable)
+	void SetReplicationBehavior(bool ClientAuthoritative);
+
+    // return  bIsCanNotDo 
+	UFUNCTION(BlueprintCallable, Category="默认")
+	bool TagCompare(const TArray<FName>& TheComponentTags, ETraversalActionType CheckForThis);
+
+	UFUNCTION(BlueprintCallable,BlueprintPure, Category="默认")
+	FTraversalCheckResult GetTraversalResult() const;
+
+public:
+	UPROPERTY(BlueprintReadWrite, Category="默认")
+	FCharacterPropertiesForTraversal CharacterProperties;
+
+	UPROPERTY(BlueprintReadOnly, Category="默认")
+	FTraversalCheckResult TraversalResult;
+
+public:
+	UPROPERTY(BlueprintReadWrite, EditDefaultsOnly, Category="默认")
+	bool bIsDoingTraversalAction;
+
+private:
+	UPROPERTY(EditAnywhere, Category="默认")
+	TObjectPtr<USkeletalMeshComponent> Mesh;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UPlayMontageHelpers> ActiveMontageHelper;
+
+public:
+	UPROPERTY(BlueprintReadWrite, EditDefaultsOnly, Category="默认")
+	TMap<FString, ETraversalActionType> BannedTags;
+
+public:
+	//跑酷计算常量。
+	UPROPERTY(BlueprintReadWrite, EditDefaultsOnly, Category = "默认")
+	double MinLedgeWidth;
+
+	UPROPERTY(BlueprintReadWrite, EditDefaultsOnly, Category = "默认")
+	bool bPersistentShowTrace;
+
+	UPROPERTY(BlueprintReadWrite, EditDefaultsOnly, Category = "默认")
+	bool bShowTrace;
+
+	UPROPERTY(BlueprintReadWrite, EditDefaultsOnly, Category = "默认")
+	bool bTraceComplex;
+
+	UPROPERTY(BlueprintReadWrite, EditDefaultsOnly, Category = "默认")
+	double MinFrontLedgeDepth;
+
+	/** 跑酷蒙太奇选择器表（CHT_TraversalMontages） */
+	UPROPERTY(BlueprintReadWrite, EditDefaultsOnly, Category = "默认")
+	TObjectPtr<UChooserTable> TraversalMontagesChooser;
+};

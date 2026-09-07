@@ -1,0 +1,179 @@
+// Copyright ZhaoZining. All Rights Reserved.
+
+/** 在临时物理场景中验证真实 Traversal 检测、Chooser 输出及障碍动作禁用规则。 */
+
+#if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
+
+#include "Animation/AnimInstance.h"
+#include "Animation/AnimMontage.h"
+#include "Chooser.h"
+#include "ChooserPropertyAccess.h"
+#include "Components/CapsuleComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/SkeletalMesh.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/World.h"
+#include "GameFramework/Character.h"
+#include "Misc/AutomationTest.h"
+#include "Misc/ScopeExit.h"
+#include "MotionMatchingInCpp/CommonGameplay/Traversal/TraversalComponent.h"
+#include "ObjectChooser_Asset.h"
+#include "OutputStructColumn.h"
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTraversalChosenActionTagTest, "ZeroG.Regression.Traversal.BannedTagsUseChosenAction",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FTraversalChosenActionTagTest::RunTest(const FString& Parameters)
+{
+	USkeletalMesh* SkeletalMesh = LoadObject<USkeletalMesh>(nullptr, TEXT("/MotionMatchingInCpp/Characters/UEFN_Mannequin/Meshes/SKM_UEFN_Mannequin.SKM_UEFN_Mannequin"));
+	UStaticMesh* CubeMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+	if (!TestNotNull(TEXT("测试角色骨骼网格可加载"), SkeletalMesh) || !TestNotNull(TEXT("测试障碍网格可加载"), CubeMesh))
+	{
+		return false;
+	}
+
+	UWorld::InitializationValues InitializationValues;
+	InitializationValues.AllowAudioPlayback(false).CreateNavigation(false).CreateAISystem(false).CreateFXSystem(false);
+	InitializationValues.CreatePhysicsScene(true).EnableTraceCollision(true).RequiresHitProxies(false).ShouldSimulatePhysics(false);
+	UWorld* World = UWorld::CreateWorld(EWorldType::Game, false, NAME_None, nullptr, true, ERHIFeatureLevel::Num, &InitializationValues);
+	if (!TestNotNull(TEXT("临时物理世界创建成功"), World))
+	{
+		return false;
+	}
+	ON_SCOPE_EXIT
+	{
+		World->DestroyWorld(false);
+	};
+
+	FActorSpawnParameters SpawnParameters;
+	SpawnParameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	ACharacter* Character = World->SpawnActor<ACharacter>(ACharacter::StaticClass(), FVector(0.0, 0.0, 100.0), FRotator::ZeroRotator, SpawnParameters);
+	if (!TestNotNull(TEXT("测试角色创建成功"), Character))
+	{
+		return false;
+	}
+	Character->GetCapsuleComponent()->SetCapsuleSize(42.0f, 96.0f);
+	Character->GetMesh()->SetSkeletalMeshAsset(SkeletalMesh);
+	Character->GetMesh()->SetAnimInstanceClass(UAnimInstance::StaticClass());
+	Character->GetMesh()->InitializeAnimScriptInstance();
+	if (!TestNotNull(TEXT("测试动画实例初始化成功"), Character->GetMesh()->GetAnimInstance()))
+	{
+		return false;
+	}
+
+	const auto SpawnBox = [World, CubeMesh, &SpawnParameters](const FVector& Location, const FVector& Scale)
+	{
+		AActor* Actor = World->SpawnActor<AActor>(AActor::StaticClass(), Location, FRotator::ZeroRotator, SpawnParameters);
+		if (!Actor)
+		{
+			return static_cast<UStaticMeshComponent*>(nullptr);
+		}
+		UStaticMeshComponent* Mesh = NewObject<UStaticMeshComponent>(Actor);
+		Actor->SetRootComponent(Mesh);
+		Actor->AddInstanceComponent(Mesh);
+		Mesh->SetStaticMesh(CubeMesh);
+		Mesh->SetWorldLocation(Location);
+		Mesh->SetWorldScale3D(Scale);
+		Mesh->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+		Mesh->SetCollisionResponseToAllChannels(ECR_Block);
+		Mesh->RegisterComponent();
+		return Mesh;
+	};
+	UStaticMeshComponent* Obstacle = SpawnBox(FVector(150.0, 0.0, 50.0), FVector(1.0, 2.0, 1.0));
+	UStaticMeshComponent* Floor = SpawnBox(FVector(0.0, 0.0, -50.0), FVector(40.0, 40.0, 1.0));
+	if (!TestNotNull(TEXT("测试障碍创建成功"), Obstacle) || !TestNotNull(TEXT("测试地面创建成功"), Floor))
+	{
+		return false;
+	}
+
+	UTraversalComponent* Traversal = NewObject<UTraversalComponent>(Character);
+	Character->AddInstanceComponent(Traversal);
+	Traversal->RegisterComponent();
+	Traversal->CharacterProperties.Mesh = Character->GetMesh();
+	Traversal->CharacterProperties.Capsule = Character->GetCapsuleComponent();
+	Traversal->bTraceComplex = false;
+
+	UChooserTable* Chooser = NewObject<UChooserTable>(Traversal);
+	Chooser->OutputObjectType = UAnimMontage::StaticClass();
+	FContextObjectTypeStruct InputContext;
+	InputContext.Struct = FTraversalChooserInputs::StaticStruct();
+	FContextObjectTypeStruct OutputContext;
+	OutputContext.Struct = FTraversalChooserOutputs::StaticStruct();
+	OutputContext.Direction = EContextObjectDirection::Write;
+	Chooser->ContextData.Add(FInstancedStruct::Make(InputContext));
+	Chooser->ContextData.Add(FInstancedStruct::Make(OutputContext));
+
+	UAnimMontage* Montage = NewObject<UAnimMontage>(Chooser);
+	FAssetChooser Result;
+	Result.Asset = Montage;
+	Chooser->ResultsStructs.Add(FInstancedStruct::Make(Result));
+	FOutputStructColumn OutputColumn;
+	FStructContextProperty OutputBinding;
+	OutputBinding.Binding.ContextIndex = 1;
+	OutputBinding.Binding.IsBoundToRoot = true;
+	OutputBinding.Binding.StructType = FTraversalChooserOutputs::StaticStruct();
+	OutputColumn.InputValue = FInstancedStruct::Make(OutputBinding);
+	OutputColumn.RowValues.Add(FInstancedStruct::Make<FTraversalChooserOutputs>());
+	Chooser->ColumnsStructs.Add(FInstancedStruct::Make(OutputColumn));
+	Traversal->TraversalMontagesChooser = Chooser;
+
+	FTraversalCheckInputs Inputs;
+	Inputs.TraceForwardDirection = FVector::ForwardVector;
+	Inputs.TraceForwardDistance = 250.0;
+	Inputs.TraceOriginOffset = FVector(0.0, 0.0, -30.0);
+	Inputs.TraceRadius = 20.0;
+	Inputs.TraceHalfHeight = 30.0;
+
+	// 原生 ACharacter 不提供 ASC；允许路径在发布选择结果后停止播放，避免本测试启动蒙太奇或改变移动模式。
+	AddExpectedMessagePlain(TEXT("PerformTraversalAction: OwnerActor does not implement AbilitySystemInterface"), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 0);
+	const ETraversalActionType Actions[] = { ETraversalActionType::Vault, ETraversalActionType::Mantle, ETraversalActionType::Hurdle };
+	const FName ActionTags[] = { TEXT("Vault"), TEXT("Mantle"), TEXT("Hurdle") };
+	for (int32 Index = 0; Index < UE_ARRAY_COUNT(Actions); ++Index)
+	{
+		FOutputStructColumn& Column = Chooser->ColumnsStructs[0].GetMutable<FOutputStructColumn>();
+		Column.RowValues[0].GetMutable<FTraversalChooserOutputs>().ActionType = Actions[Index];
+		Chooser->Compile(true);
+		Obstacle->GetOwner()->Tags.Reset();
+		Obstacle->ComponentTags.Reset();
+
+		bool bCheckFailed = true;
+		bool bMontageFailed = true;
+		Traversal->TryTraversalAction(Inputs, EDrawDebugTrace::None, bCheckFailed, bMontageFailed);
+		if (!TestFalse(TEXT("无禁用标签时真实追踪和 Chooser 选择通过"), bCheckFailed))
+		{
+			return false;
+		}
+		TestFalse(TEXT("有效选择不报告蒙太奇选择失败"), bMontageFailed);
+		TestEqual(TEXT("动作来自 Chooser 输出"), Traversal->GetTraversalResult().ActionType, Actions[Index]);
+		TestEqual(TEXT("选择的蒙太奇来自测试 Chooser"), Traversal->GetTraversalResult().ChosenMontage.Get(), Montage);
+
+		for (const bool bUseComponentTag : { false, true })
+		{
+			Obstacle->GetOwner()->Tags.Reset();
+			Obstacle->ComponentTags.Reset();
+			TArray<FName>& Tags = bUseComponentTag ? Obstacle->ComponentTags : Obstacle->GetOwner()->Tags;
+			Tags.Add(ActionTags[Index]);
+			Traversal->TraversalResult = FTraversalCheckResult();
+			Traversal->TryTraversalAction(Inputs, EDrawDebugTrace::None, bCheckFailed, bMontageFailed);
+			TestTrue(FString::Printf(TEXT("%s 的%s禁用标签阻止动作"), *ActionTags[Index].ToString(), bUseComponentTag ? TEXT("组件") : TEXT("Actor")), bCheckFailed);
+			TestEqual(TEXT("禁用动作不会发布选择结果"), Traversal->GetTraversalResult().ActionType, ETraversalActionType::None);
+			TestFalse(TEXT("禁用动作不会开始跑酷"), Traversal->bIsDoingTraversalAction);
+		}
+
+		Obstacle->GetOwner()->Tags.Reset();
+		Obstacle->ComponentTags = { ActionTags[(Index + 1) % UE_ARRAY_COUNT(Actions)] };
+		Traversal->TryTraversalAction(Inputs, EDrawDebugTrace::None, bCheckFailed, bMontageFailed);
+		TestFalse(TEXT("其他动作的禁用标签不会误拦截当前动作"), bCheckFailed);
+	}
+
+	Obstacle->GetOwner()->Tags = { TEXT("Banned") };
+	Obstacle->ComponentTags.Reset();
+	bool bCheckFailed = false;
+	bool bMontageFailed = false;
+	Traversal->TryTraversalAction(Inputs, EDrawDebugTrace::None, bCheckFailed, bMontageFailed);
+	TestTrue(TEXT("全动作禁用标签仍然阻止跑酷"), bCheckFailed);
+	return true;
+}
+
+#endif
