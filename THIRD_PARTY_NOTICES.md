@@ -25,7 +25,7 @@
 
 ## 独立 Release 资源
 
-Git 仓库没有 `Content` 或插件 `Content`。`v0.1.0-editable-preview` 通过独立 ZIP 分包提供项目及插件的可编辑内容，包含角色、动画、MetaHuman、场景、音频、特效和相关工程资产，仅排除开发者生成缓存。具体文件和校验值见 `ContentPacks/manifest.json`。
+Git 仓库没有 `Content` 或插件 `Content`。`v0.1.1-editable-preview` 通过独立 ZIP 分包提供项目及插件的可编辑内容，包含角色、动画、MetaHuman、场景、音频、特效和相关工程资产，仅排除开发者生成缓存。具体文件和校验值见 `ContentPacks/manifest.json`。
 
 维护者已确认这些原始资源具备本次再分发授权，发布据此安排；本项目没有独立核验全部第三方资源的授权链，也不以此文档保证每项资源的授权范围。
 

@@ -35,7 +35,7 @@ $Build = Join-Path $env:UE_ROOT 'Engine\Build\BatchFiles\Build.bat'
 
 ## 测试与验证
 
-2026-09-07，公开源码副本在 UE 5.8.2 下重新通过 Win64 Development 的 Editor/Game 编译；从本次 16 个 ZIP 完整恢复 5,859 个资源后，以下四项回归全部通过，其中两项带警告。资源恢复脚本的八组独立回归也全部通过。详见 [验证记录](Docs/VALIDATION.md)。
+2026-09-07，公开源码副本在 UE 5.8.2 下重新通过 Win64 Development 的 Editor/Game 编译；完整恢复 5,859 个资源后，以下四项回归全部通过，其中两项带警告。2026-09-08 将相同资源重新拆成更小的 ZIP，并再次完成全部文件校验和恢复验证。资源恢复脚本的八组独立回归也全部通过。详见 [验证记录](Docs/VALIDATION.md)。
 
 | 自动化测试 | 覆盖范围 |
 | --- | --- |
@@ -62,9 +62,11 @@ $TestArgs = @(
 
 ## 内容与 Release
 
-预览版本为 [v0.1.0-editable-preview](https://github.com/Aceared0829/ZeroG/releases/tag/v0.1.0-editable-preview)。资源共 5,859 个文件，原始大小 8,210,036,490 字节，16 个 ZIP 合计 5,367,506,992 字节（约 5.00 GiB）。
+预览版本为 [v0.1.1-editable-preview](https://github.com/Aceared0829/ZeroG/releases/tag/v0.1.1-editable-preview)。资源共 5,859 个文件，原始大小 8,210,036,490 字节，69 个 ZIP 合计 5,367,508,158 字节（约 5.00 GiB）。
 
-该 Release 提供项目 `Content` 和 MotionMatchingInCpp 插件 `Content` 的可编辑资源，保留第三方角色、动画、场景及音频素材；仅排除 `Content/Developers` 中的开发者生成缓存。附件为 `ZeroG-content-01.zip` 等独立 ZIP 分包，配套 `ContentPacks/manifest.json` 中的 SHA256 校验信息。RiderLink、引擎、构建产物和本机工具不包含。
+该 Release 提供项目 `Content` 和 MotionMatchingInCpp 插件 `Content` 的可编辑资源，保留第三方角色、动画、场景及音频素材；仅排除 `Content/Developers` 中的开发者生成缓存。附件为 `ZeroG-content-12.zip` 至 `ZeroG-content-80.zip` 共 69 个独立 ZIP，配套 `ContentPacks/manifest.json` 中的 SHA256 校验信息。RiderLink、引擎、构建产物和本机工具不包含。
+
+分包编号延续了早期准备过程：12–16 包复用已上传文件，17–80 包替代未发布的大分包。下载清单中的全部 ZIP 即可，不需要 01–11 包。`v0.1.0-editable-preview` 仅保留为早期源码标签，请使用当前版本的源码与资源清单。
 
 获取对应版本的源码后，在仓库根目录用 PowerShell 7 执行：
 
