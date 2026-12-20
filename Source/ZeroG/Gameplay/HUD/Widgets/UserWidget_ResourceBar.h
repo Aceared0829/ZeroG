@@ -16,6 +16,8 @@ class ZEROG_API UUserWidget_ResourceBar : public UUserWidget
 	GENERATED_BODY()
 protected:
 	void BindWidgetToBlood();
+	virtual void NativeDestruct() override;
+	TWeakObjectPtr<class UAttributeSet_PlayerState> BoundAttributes;
 	virtual void NativeConstruct() override;
 	
 public:

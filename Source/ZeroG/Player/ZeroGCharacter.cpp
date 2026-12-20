@@ -5,6 +5,7 @@
 
 #include "TimerManager.h"
 #include "ZeroGPlayerState.h"
+#include "ZeroGController.h"
 #include "ZeroGHitCameraShake.h"
 #include "GameFramework/PlayerController.h"
 
@@ -260,6 +261,7 @@ void AZeroGCharacter::InitAbilityActorInformation()
 		ASC->GiveAbility(FGameplayAbilitySpec(UGameplayAbility_SwitchWeaponAttack::StaticClass(), 1));
 	}
 	OnAfterInitAbilityActorInfo();
+	if (auto* PC = Cast<AZeroGController>(GetController())) PC->RefreshLocalHUD();
 	UE_LOG(LogTemp, Verbose, TEXT("After InitAbilityActorInfo"));
 }
 
