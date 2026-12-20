@@ -12,6 +12,7 @@
 #include "HAL/IConsoleManager.h"
 #include "InputKeyEventArgs.h"
 #include "UnrealClient.h"
+#include "MotionMatchingInCpp/CommonGameplay/Traversal/TraversalComponent.h"
 #include "ZeroG/Player/ZeroGCharacter.h"
 
 namespace ZeroG::TraversalTest
@@ -87,7 +88,20 @@ static void Run(UWorld* World)
 			Hero->SetActorLocationAndRotation(Origin + FVector(0, 0, 95), FRotator::ZeroRotator, false, nullptr, ETeleportType::TeleportPhysics);
 			Movement->SetMovementMode(MOVE_Falling);
 		}
-		if (Frame == 60 || Frame == 70)
+		const bool ProbeOnly = FParse::Param(FCommandLine::Get(), TEXT("TraversalProbe"));
+		if (ProbeOnly && Frame == 60)
+		{
+			auto* Component = Hero->FindComponentByClass<UTraversalComponent>();
+			FTraversalCheckResult Candidate;
+			const auto Result = Component ? Component->EvaluateTraversal(Component->BuildTraversalCheckInputs(), Candidate)
+				: ETraversalAttempt::InvalidOwner;
+			const FString Montage = GetNameSafe(Candidate.ChosenMontage);
+			UE_LOG(LogTemp, Display, TEXT("TRTEST probe %s status=%d montage=%s start=%.3f height=%.1f depth=%.1f"),
+				Trial.Name, int32(Result), *Montage, Candidate.StartTime, Candidate.ObstacleHeight, Candidate.ObstacleDepth);
+			Failed |= *Trial.Action ? Result != ETraversalAttempt::Ready || !Montage.Contains(Trial.Action)
+				: Result != (Trial.Depth > 0 ? ETraversalAttempt::Banned : ETraversalAttempt::NoObstacle);
+		}
+		if (!ProbeOnly && (Frame == 60 || Frame == 70))
 		{
 			PC->InputKey(FInputKeyEventArgs(Game->GetGameViewport()->Viewport, FInputDeviceId::CreateFromInternalId(0),
 				EKeys::SpaceBar, Frame == 60 ? IE_Pressed : IE_Released, Frame == 60 ? 1.f : 0.f, false, FPlatformTime::Cycles64()));
@@ -101,11 +115,11 @@ static void Run(UWorld* World)
 				*Montage);
 		}
 		if (Frame > 60 && Movement->IsFalling() && Movement->Velocity.Z > 150) Jumped = true;
-		if (Frame < 220) return true;
+		if (Frame < (ProbeOnly ? 62 : 220)) return true;
 		const bool ExpectJump = !*Trial.Action;
-		Failed |= Active || Movement->IsFlying() || (ExpectJump ? !Jumped || Started : !Started);
+		Failed |= Active || Movement->IsFlying() || (ProbeOnly ? Started : (ExpectJump ? !Jumped || Started : !Started));
 		const FVector End = Hero->GetActorLocation() - Origin;
-		if (!ExpectJump)
+		if (!ProbeOnly && !ExpectJump)
 		{
 			Failed |= End.X < 100 || (Trial.bDrop ? !Movement->IsFalling() : !Movement->IsMovingOnGround());
 			if (Trial.Depth > 200) Failed |= End.Z < Trial.Height + 70;
