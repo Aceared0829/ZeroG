@@ -60,6 +60,10 @@ $TestArgs = @(
 
 **Traversal 测试需要 Git 仓库未包含的** `/MotionMatchingInCpp/Characters/UEFN_Mannequin/Meshes/SKM_UEFN_Mannequin` **资产**，因此不能期待仅克隆源码后直接通过完整测试集。恢复对应 Release 资源后再执行完整测试。其他测试也可能遇到角色构造时的缺失资产日志，应检查各项测试结果与进程日志，不能仅凭命令启动判断成功。
 
+## 当前开发工作区
+
+UE 5.9 的本地资产已整理到 `/Game/ZeroG` 和 `/Game/ThirdParty`。当前主地图为 `/Game/ZeroG/Maps/Main/MainMap`。本地恢复使用 `ContentPacks/manifest.local.json`，需要配套的离线分包。详见[战斗运行时、恢复与测试](Docs/CombatRuntime.md)。
+
 ## 内容与 Release
 
 预览版本为 [v0.1.1-editable-preview](https://github.com/Aceared0829/ZeroG/releases/tag/v0.1.1-editable-preview)。资源共 5,859 个文件，原始大小 8,210,036,490 字节，69 个 ZIP 合计 5,367,508,158 字节（约 5.00 GiB）。
@@ -78,7 +82,7 @@ pwsh -File .\Scripts\Restore-ProjectContent.ps1
 
 每个 ZIP 都能独立解压，解压目标为工程根目录，无需合并分卷。脚本会检查全部 ZIP 和每个文件的 SHA256，已有相同文件会跳过，已有不同文件会报错且不覆盖。默认下载缓存位于 `Saved/ContentDownloads`；资源和缓存约需 13 GiB 空间，编译与派生数据还需额外空间。
 
-工程恢复后可在编辑器中手动打开 `/Game/Map/MainMap`。本版本没有验证主地图完整运行，请同时查看下面的已知缺口。
+旧版预览工程恢复后可在编辑器中手动打开 `/Game/Map/MainMap`。本版本没有验证主地图完整运行，请同时查看下面的已知缺口。
 
 资源包采集自发布时的完整工作区，包含其中尚未进入上游提交的 ExternalActor 修改；源码基准 `a8f9e8d` 不是全部资源的历史标识。资源版本应以该 Release 的清单与校验值为准。
 
@@ -87,7 +91,7 @@ pwsh -File .\Scripts\Restore-ProjectContent.ps1
 ## 已知缺口
 
 - `CharacterBase` 仍有模型和 `SandboxCharacter_CMC_ABP` 的构造引用；后者在完整工程中也存在路径失配，不能靠源码快照补齐。
-- 默认地图需要恢复 Release 内容；原工程的 `GameDefaultMap` 还指向缺失的 `DefaultLevel`，恢复资源不会自动修正配置。
+- 默认地图需要恢复 Release 内容；预览标签中的 `GameDefaultMap` 指向缺失的 `DefaultLevel`，恢复资源不会自动修正配置。
 - `InternationalizationPreset=Chinese` 是保留的既有配置，UE 5.8.2 会报告无效枚举，打包前需要处理。
 - Traversal 的源码实现与原 Blueprint 迁移路径曾并存；本仓库没有相应资产，不能据此证明实际输入路径已经完全切换到 C++。
 - 四项回归不替代完整地图、联网、动画表现、烹饪和游戏包启动验证。
