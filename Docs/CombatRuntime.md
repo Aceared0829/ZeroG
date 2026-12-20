@@ -15,7 +15,7 @@
 
 项目资产放在 `/Game/ZeroG`，第三方资产按资源包放在 `/Game/ThirdParty`，地图由 World Partition 管理外部对象。主地图为 `/Game/ZeroG/Maps/Main/MainMap`，测试地图为 `/Game/ZeroG/Maps/Tests/TryMap`。
 
-本地离线快照使用 `ContentPacks/manifest.local.json` 和 `Saved/ContentDownloads` 中清单列出的 57 个 ZIP。快照没有发布到 GitHub。保留这些文件和当前源码配置后，可在工程根目录用 PowerShell 7 离线恢复到一个已创建的空目录。目标示例为 `../ZeroG-Restore`。
+本地离线快照使用 `ContentPacks/manifest.local.json` 和 `Saved/ContentDownloads` 中清单列出的 58 个 ZIP。快照没有发布到 GitHub。保留这些文件和当前源码配置后，可在工程根目录用 PowerShell 7 离线恢复到一个已创建的空目录。目标示例为 `../ZeroG-Restore`。
 
 ```powershell
 New-Item -ItemType Directory -Path ../ZeroG-Restore
@@ -36,4 +36,4 @@ editor="$UE_ROOT/Engine/Binaries/Linux/UnrealEditor-Cmd"
   -ExecutePythonScript="$PWD/Scripts/Tests/WeaponPosePIE.py"
 ```
 
-检查自动化报告的失败数和日志中的 `WeaponPosePIE PASS`。姿势测试在独立的主地图 PIE 中通过实际装备能力切换武当剑、大剑和空手，检查站立、移动和 GC 后的动画引用。无视口启动时如果关卡原点与地形碰撞，测试会在临时世界中重新生成玩家。它不验证视觉混合效果。
+检查自动化报告的失败数和日志中的 `WeaponPosePIE PASS`。姿势测试在独立的主地图 PIE 中通过实际装备能力切换武当剑、大剑和空手，检查站立、移动和 GC 后的动画引用。测试要求主地图正常生成角色。实际持械越障的渲染检查见[跑酷验收](Traversal.md)。
