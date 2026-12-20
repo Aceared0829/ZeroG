@@ -14,6 +14,7 @@ public class ZeroG : ModuleRules
 		PrivateDependencyModuleNames.AddRange(new string[]
 		{
 			"MotionMatchingInCpp",
+			"EngineCameras",
 			"AnimGraphRuntime",
 			"MotionWarping",
 			"Niagara",

@@ -34,6 +34,7 @@ class UGameplayEffect;
 class UHitDetectionComponent;
 class USoundCue;
 struct FStreamableHandle;
+class UCameraShakeBase;
 struct FGameplayAbilityTargetDataHandle;
 
 UCLASS()
@@ -65,6 +66,14 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "Combo|Settings")
 	void PlayHitSound(const FHitResult& HitResult);
+
+	/** 命中后只在攻击玩家的镜头播放。设为空可禁用。 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Combo|Camera")
+	TSubclassOf<UCameraShakeBase> HitCameraShakeClass;
+
+	/** 强度设为 0 可关闭命中震动。 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Combo|Camera", meta = (ClampMin = "0", UIMax = "2"))
+	float HitCameraShakeScale = 1.f;
 
 	// 卡刀手感相关设置, 想要某些Actor被攻击不触发卡刀手感，可以在它们的Actor标签里添加"NoStutter"标签
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Combo|Settings")
@@ -141,10 +150,12 @@ private:
 	void HandleWeaponChanged();
 
 	TSharedPtr<FStreamableHandle> HitSoundPreloadHandle;
+	void PlayConfirmedHitCameraShake();
 	bool ApplyAttackDamage(const FHitResult& HitResult, const FGameplayEffectSpecHandle* OutgoingDamage,
 		TSharedPtr<FSwordQiHitTargets> HitTargets);
 	TSharedPtr<FSwordQiHitTargets> SwordQiHitTargets;
 	TWeakObjectPtr<ASwordQiProjectile> ActiveSwordQi;
+	double NextHitCameraShakeTime = 0.0;
 
 	UPROPERTY(EditAnywhere,BlueprintReadWrite,Category="Abilities|Attribute", meta=(AllowPrivateAccess=true))
 	TObjectPtr<UDataAsset_AttributeSet_PlayerState> DefaultAttributeSetDataAsset;

@@ -5,6 +5,8 @@
 
 #include "TimerManager.h"
 #include "ZeroGPlayerState.h"
+#include "ZeroGHitCameraShake.h"
+#include "GameFramework/PlayerController.h"
 
 #include "Animation/AnimInstance.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -39,6 +41,7 @@ AZeroGCharacter::AZeroGCharacter()
 {
 	// Set this character to call Tick() every frame.  You can turn this off to improve performance if you don't need it.
 	PrimaryActorTick.bCanEverTick = true;
+	HitCameraShakeClass = UZeroGHitCameraShake::StaticClass();
 	
 	RetargetedSkeletalMeshComp = CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("RetargetedSkeletalMeshComp"));
 	checkf(RetargetedSkeletalMeshComp, TEXT("RetargetedSkeletalMeshComp"));
@@ -406,6 +409,10 @@ bool AZeroGCharacter::ApplyAttackDamage(const FHitResult& HitResult,
 		return false;
 	}
 
+	if (HasAuthority() && Target != this)
+	{
+		PlayConfirmedHitCameraShake();
+	}
 	return true;
 }
 
@@ -448,6 +455,24 @@ bool AZeroGCharacter::ApplySwordQiHit(const FHitResult& HitResult, const FGamepl
 	const AActor* Target = HitResult.GetActor();
 	return HasAuthority() && Damage.IsValid() && IsValid(Target) && Target->ActorHasTag(TEXT("Enemy")) &&
 		ApplyAttackDamage(HitResult, &Damage, HitTargets);
+}
+
+void AZeroGCharacter::PlayConfirmedHitCameraShake()
+{
+	APlayerController* Player = Cast<APlayerController>(GetController());
+	if (!Player || !HitCameraShakeClass || HitCameraShakeScale <= 0.f)
+	{
+		return;
+	}
+
+	// 一次横扫可能同时命中多个敌人，合并相邻反馈，不影响伤害结算。
+	const double Now = GetWorld()->GetTimeSeconds();
+	if (Now < NextHitCameraShakeTime)
+	{
+		return;
+	}
+	NextHitCameraShakeTime = Now + 0.06;
+	Player->ClientStartCameraShake(HitCameraShakeClass, HitCameraShakeScale);
 }
 
 void AZeroGCharacter::HandleTraceHitCombined(const FHitResult& HitResult)
