@@ -24,6 +24,7 @@
 #include "GameplayPrediction.h"
 
 #include "ZeroG/Gameplay/Weapon.h"
+#include "ZeroG/Gameplay/Actors/SwordQiProjectile.h"
 #include "ZeroG/Gameplay/AttributeSets/AttributeSet_PlayerState.h"
 #include "ZeroG/Gameplay/Data/ComboGameplayTags.h"
 #include "ZeroG/Gameplay/Components/AttackBoxComponent.h"
@@ -362,45 +363,91 @@ bool AZeroGCharacter::CanActorBeDamaged_Implementation(const FHitResult& HitResu
 
 void AZeroGCharacter::ActorBeDamaged(const FHitResult& HitResult)
 {
-	if (!ActorBeDamagedGEClass)
+	const TWeakObjectPtr<ASwordQiProjectile> SwordQi = ActiveSwordQi;
+	if (ApplyAttackDamage(HitResult, nullptr, SwordQiHitTargets))
 	{
-		UE_LOG(LogTemp, Warning, TEXT("ActorBeDamaged: ActorBeDamagedGEClass is null!"));
+		if (ASwordQiProjectile* Projectile = SwordQi.Get())
+		{
+			Projectile->ShowBladeContact(HitResult);
+		}
+	}
+}
+
+bool AZeroGCharacter::ApplyAttackDamage(const FHitResult& HitResult,
+	const FGameplayEffectSpecHandle* OutgoingDamage, TSharedPtr<FSwordQiHitTargets> HitTargets)
+{
+	AActor* Target = HitResult.GetActor();
+	if (!IsValid(Target) || (HitTargets && HitTargets->Contains(Target)) || !CanActorBeDamaged(HitResult))
+	{
+		return false;
+	}
+
+	UAbilitySystemComponent* SourceASC = GetAbilitySystemComponent();
+	const IAbilitySystemInterface* Provider = Cast<IAbilitySystemInterface>(Target);
+	UAbilitySystemComponent* TargetASC = Provider ? Provider->GetAbilitySystemComponent() : nullptr;
+	if (!SourceASC || !TargetASC || (!OutgoingDamage && !ActorBeDamagedGEClass))
+	{
+		return false;
+	}
+
+	// Reserve before applying the GE in case an effect callback re-enters hit resolution.
+	if (HitTargets)
+	{
+		HitTargets->Add(Target);
+	}
+	const FActiveGameplayEffectHandle Applied = OutgoingDamage
+		? SourceASC->ApplyGameplayEffectSpecToTarget(*OutgoingDamage->Data, TargetASC)
+		: SourceASC->ApplyGameplayEffectToTarget(ActorBeDamagedGEClass->GetDefaultObject<UGameplayEffect>(),
+			TargetASC, 1, SourceASC->MakeEffectContext());
+
+	if (!Applied.WasSuccessfullyApplied())
+	{
+		if (HitTargets) HitTargets->Remove(Target);
+		return false;
+	}
+
+	return true;
+}
+
+void AZeroGCharacter::ReleaseSwordQi(const FSwordQiSettings& Settings, ECollisionChannel Channel)
+{
+	if (!HasAuthority() || !Settings.bEnabled || !CurrentAttackSpecHandle.IsValid() ||
+		!ActorBeDamagedGEClass || SwordQiHitTargets)
+	{
 		return;
 	}
 
-	if (!CanActorBeDamaged(HitResult))
+	UAbilitySystemComponent* ASC = GetAbilitySystemComponent();
+	if (!ASC)
 	{
-		UE_LOG(LogTemp, Verbose, TEXT("ActorBeDamaged: CanActorBeDamaged returned false, skipping damage application"));
 		return;
 	}
 
-	UAbilitySystemComponent* OwnerAbilitySystemCompRef = GetAbilitySystemComponent();
-	if (!OwnerAbilitySystemCompRef)
+	// Snapshot attack power and the selected move's multiplier at release.
+	FGameplayEffectSpecHandle Spec = ASC->MakeOutgoingSpec(ActorBeDamagedGEClass, 1, ASC->MakeEffectContext());
+	if (!Spec.IsValid())
 	{
-		UE_LOG(LogTemp, Warning, TEXT("ActorBeDamaged: OwnerAbilitySystemCompRef is null!"));
 		return;
 	}
 
-	AActor* HitActor = HitResult.GetActor();
-	if (!HitActor || !HitActor->GetClass()->ImplementsInterface(UAbilitySystemInterface::StaticClass()))
+	const FTransform Launch(FRotator(0.f, GetActorRotation().Yaw, 0.f), GetActorLocation() + FVector(0.f, 0.f, 12.f));
+	ASwordQiProjectile* Projectile = GetWorld()->SpawnActorDeferred<ASwordQiProjectile>(
+		ASwordQiProjectile::StaticClass(), Launch, this, this, ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+	if (Projectile)
 	{
-		UE_LOG(LogTemp, Warning, TEXT("ActorBeDamaged: HitActor is null or does not implement IAbilitySystemInterface!"));
-		return;
+		SwordQiHitTargets = MakeShared<FSwordQiHitTargets>();
+		Projectile->Initialize(Settings, Channel, MoveTemp(Spec), SwordQiHitTargets);
+		ActiveSwordQi = Projectile;
+		Projectile->FinishSpawning(Launch);
 	}
+}
 
-	UAbilitySystemComponent* HitActorAbilitySystemCompRef = Cast<IAbilitySystemInterface>(HitActor)->GetAbilitySystemComponent();
-	if (!HitActorAbilitySystemCompRef)
-	{
-		UE_LOG(LogTemp, Warning, TEXT("ActorBeDamaged: HitActorAbilitySystemCompRef is null!"));
-		return;
-	}
-
-	UGameplayEffect* GameplayEffect = ActorBeDamagedGEClass->GetDefaultObject<UGameplayEffect>();
-	OwnerAbilitySystemCompRef->ApplyGameplayEffectToTarget(
-		GameplayEffect,
-		HitActorAbilitySystemCompRef,
-		1,
-		OwnerAbilitySystemCompRef->MakeEffectContext());
+bool AZeroGCharacter::ApplySwordQiHit(const FHitResult& HitResult, const FGameplayEffectSpecHandle& Damage,
+	const TSharedPtr<FSwordQiHitTargets>& HitTargets)
+{
+	const AActor* Target = HitResult.GetActor();
+	return HasAuthority() && Damage.IsValid() && IsValid(Target) && Target->ActorHasTag(TEXT("Enemy")) &&
+		ApplyAttackDamage(HitResult, &Damage, HitTargets);
 }
 
 void AZeroGCharacter::HandleTraceHitCombined(const FHitResult& HitResult)
@@ -458,6 +505,8 @@ void AZeroGCharacter::SpawnHitVFX_Implementation(const FHitResult& HitResult)
 
 void AZeroGCharacter::SetCurrentAttackContext(FGameplayAbilitySpecHandle InSpecHandle, FPredictionKey InPredictionKey)
 {
+	SwordQiHitTargets.Reset();
+	ActiveSwordQi.Reset();
 	CurrentAttackSpecHandle = InSpecHandle;
 	CurrentAttackPredictionKey = InPredictionKey;
 }
@@ -470,6 +519,8 @@ void AZeroGCharacter::ClearCurrentAttackContext(FGameplayAbilitySpecHandle Handl
 		return;
 	}
 
+	SwordQiHitTargets.Reset();
+	ActiveSwordQi.Reset();
 	CurrentAttackSpecHandle = FGameplayAbilitySpecHandle();
 	CurrentAttackPredictionKey = FPredictionKey();
 }

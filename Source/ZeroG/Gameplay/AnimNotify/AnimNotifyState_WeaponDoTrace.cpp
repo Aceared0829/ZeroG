@@ -10,6 +10,10 @@ void UAnimNotifyState_WeaponDoTrace::NotifyBegin(USkeletalMeshComponent* MeshCom
 	if (UWeaponComponent* Weapon = ZeroG::AttackNotify::GetWeapon(MeshComp))
 	{
 		Weapon->BeginWeaponTrace(SwingEffect, ImpactEffect, ImpactScale);
+		if (SwordQi.bEnabled)
+		{
+			Weapon->ReleaseSwordQi(SwordQi);
+		}
 	}
 }
 

@@ -357,6 +357,7 @@ void UWeaponComponent::SetWeaponTraceActive(bool bActive)
 	}
 	ActiveSwingEffect = nullptr;
 	ActiveImpactEffect = nullptr;
+	bSwordQiTrace = false;
 
 	if (bIsDoingWeaponTrace && IsValid(CurrentWeapon) && IsValid(CurrentWeapon->WeaponSwingEffect))
 	{
@@ -395,6 +396,18 @@ void UWeaponComponent::BeginWeaponTrace(UNiagaraSystem* SwingEffect, UNiagaraSys
 	}
 }
 
+void UWeaponComponent::ReleaseSwordQi(const FSwordQiSettings& Settings)
+{
+	bSwordQiTrace = bIsDoingWeaponTrace && Settings.bEnabled;
+	if (bSwordQiTrace && GetOwnerRole() == ROLE_Authority && IsValid(CurrentWeapon))
+	{
+		if (AZeroGCharacter* Character = Cast<AZeroGCharacter>(GetOwner()))
+		{
+			Character->ReleaseSwordQi(Settings, TraceChannel);
+		}
+	}
+}
+
 void UWeaponComponent::UpdateWeaponTraceState(bool bActive)
 {
 	bIsDoingWeaponTrace = bActive;
@@ -410,6 +423,12 @@ void UWeaponComponent::UpdateWeaponTraceState(bool bActive)
 
 void UWeaponComponent::PlayTraceHitEffect(const FHitResult& HitResult)
 {
+	if (bSwordQiTrace)
+	{
+		// Confirmed blade and projectile hits play the shared sword qi visual.
+		return;
+	}
+
 	AActor* Target = HitResult.GetActor();
 	if (!IsValid(Target))
 	{

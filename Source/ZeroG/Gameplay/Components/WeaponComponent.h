@@ -28,6 +28,7 @@ class UGameplayAbility;
 class AZeroGCharacter;
 
 class AWeapon;
+struct FSwordQiSettings;
 class UNiagaraComponent;
 class UNiagaraSystem;
 struct FStreamableHandle;
@@ -149,6 +150,7 @@ public:
 
 	/** Starts a trace window with the optional effects authored on its montage notify. */
 	void BeginWeaponTrace(UNiagaraSystem* SwingEffect, UNiagaraSystem* ImpactEffect, float ImpactScale);
+	void ReleaseSwordQi(const FSwordQiSettings& Settings);
 
 
 	UFUNCTION(BlueprintCallable, Category = "WeaponTrace|Effects")
@@ -187,6 +189,7 @@ private:
 	TObjectPtr<UNiagaraSystem> ActiveImpactEffect;
 
 	float ActiveImpactScale = 1.f;
+	bool bSwordQiTrace = false;
 	void UpdateWeaponTraceState(bool bActive);
 
 	UFUNCTION(NetMulticast, Unreliable)

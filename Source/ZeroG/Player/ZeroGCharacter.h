@@ -16,6 +16,7 @@
 #include "ZeroG/Gameplay/Data/kongFuData.h"
 #include "ZeroG/Gameplay/Interface/AttackSystemInterface.h"
 
+#include "ZeroG/Gameplay/Data/SwordQiSettings.h"
 #include "ZeroGCharacter.generated.h"
 
 class UAttributeSet_AttackProperty;
@@ -24,6 +25,7 @@ class UAttackBoxComponent;
 class UMotionWarpingComponent;
 class UWeaponComponent;
 class UComboComponent;
+class ASwordQiProjectile;
 class UInputAction;
 class UAttributeSet_PlayerState;
 class UAbilitySystemComponent;
@@ -94,6 +96,9 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "Combo|Settings")
 	void ActorBeDamaged(const FHitResult& HitResult);
+	void ReleaseSwordQi(const FSwordQiSettings& Settings, ECollisionChannel Channel);
+	bool ApplySwordQiHit(const FHitResult& HitResult, const FGameplayEffectSpecHandle& Damage,
+		const TSharedPtr<FSwordQiHitTargets>& HitTargets);
 
 	/** ★ 合并命中回调：一次调用完成卡刀 + 音效 + 伤害，减少委托广播链开销 */
 	UFUNCTION()
@@ -136,6 +141,10 @@ private:
 	void HandleWeaponChanged();
 
 	TSharedPtr<FStreamableHandle> HitSoundPreloadHandle;
+	bool ApplyAttackDamage(const FHitResult& HitResult, const FGameplayEffectSpecHandle* OutgoingDamage,
+		TSharedPtr<FSwordQiHitTargets> HitTargets);
+	TSharedPtr<FSwordQiHitTargets> SwordQiHitTargets;
+	TWeakObjectPtr<ASwordQiProjectile> ActiveSwordQi;
 
 	UPROPERTY(EditAnywhere,BlueprintReadWrite,Category="Abilities|Attribute", meta=(AllowPrivateAccess=true))
 	TObjectPtr<UDataAsset_AttributeSet_PlayerState> DefaultAttributeSetDataAsset;

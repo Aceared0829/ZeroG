@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "Animation/AnimNotifies/AnimNotifyState.h"
+#include "ZeroG/Gameplay/Data/SwordQiSettings.h"
 #include "AnimNotifyState_WeaponDoTrace.generated.h"
 
 class UNiagaraSystem;
@@ -22,6 +23,9 @@ public:
 
 	UPROPERTY(EditAnywhere, Category = "Presentation", meta = (ClampMin = "0.01"))
 	float ImpactScale = 1.f;
+
+	UPROPERTY(EditAnywhere, Category = "Sword Qi")
+	FSwordQiSettings SwordQi;
 
 	virtual void NotifyBegin(USkeletalMeshComponent* MeshComp, UAnimSequenceBase* Animation, float TotalDuration,
 	                         const FAnimNotifyEventReference& EventReference) override;
