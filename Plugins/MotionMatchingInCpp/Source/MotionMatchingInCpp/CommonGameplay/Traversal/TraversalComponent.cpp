@@ -259,7 +259,7 @@ UObject* ResolveChooserObjectContext(UClass* ExpectedClass, UAnimInstance* AnimI
 UTraversalComponent::UTraversalComponent()
 {
 	PrimaryComponentTick.bCanEverTick = true;
-	
+
 	MinLedgeWidth = 30.0f;
 	bPersistentShowTrace = false;
 	bShowTrace = false;
@@ -272,7 +272,6 @@ UTraversalComponent::UTraversalComponent()
 	BannedTags.Add("Mantle", ETraversalActionType::Mantle);
 	BannedTags.Add("Hurdle", ETraversalActionType::Hurdle);
 
-	// 鍔犺浇璺戦叿钂欏お濂?Chooser 琛?
 	static ConstructorHelpers::FObjectFinder<UChooserTable> ChooserFinder(
 		TEXT("/MotionMatchingInCpp/Characters/UEFN_Mannequin/Animations/Traversal/CHT_TraversalMontages.CHT_TraversalMontages"));
 	if (ChooserFinder.Succeeded())
@@ -547,36 +546,35 @@ void UTraversalComponent::ClientPerformTraversalAction_Implementation(const FTra
 void UTraversalComponent::TryTraversalAction(FTraversalCheckInputs Inputs, TEnumAsByte<EDrawDebugTrace::Type> DebugType,
                                              bool& TraversalCheckFailed, bool& MontageSelectionFailed)
 {
-	// Local state that mirrors the Blueprint function-local variables.
-	FTraversalCheckResult TraversalCheckResult;
-	FVector ActorLocation = FVector::ZeroVector;
-	float CapsuleRadius = 0.0f;
-	float CapsuleHalfHeight = 0.0f;
-	FVector HasRoomCheck_FrontLedgeLocation = FVector::ZeroVector;
-	FVector HasRoomCheck_BackLedgeLocation = FVector::ZeroVector;
-	FHitResult TopSweepResult;
-	int32 DrawDebugLevel = 0;
-	double DrawDebugDuration = 0.0;
-	TArray<FName> TagsToCompare;
+	FTraversalCheckResult Candidate;
+	const ETraversalAttempt Status = EvaluateTraversal(Inputs, Candidate, DebugType);
+	TraversalCheckFailed = Status != ETraversalAttempt::Ready;
+	MontageSelectionFailed = Status == ETraversalAttempt::NoMontage;
+	if (TraversalCheckFailed) return;
 
-	// 鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺?
-	//  Phase 0 (then_0): Setup 鈥?鑾峰彇瑙掕壊灞炴€с€佹鏌ユ敾鍑荤姸鎬併€佽鍙栨帶鍒跺彴鍙橀噺
-	// 鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺?
+	TraversalResult = Candidate;
+	PerformTraversalAction();
+	ServerPerformTraversalAction(TraversalResult);
+}
+
+bool UTraversalComponent::RefreshCharacterProperties()
+{
 	AActor* Owner = GetOwner();
-	if (!Owner)
-	{
-		TraversalCheckFailed = true;
-		MontageSelectionFailed = false;
-		return;
-	}
-
-	// 鑾峰彇 CharacterProperties锛堥€氳繃 IInterface_PlayerCharacter 鎺ュ彛锛?
+	if (!IsValid(Owner)) return false;
 	if (Owner->GetClass()->ImplementsInterface(UInterface_PlayerCharacter::StaticClass()))
 	{
 		CharacterProperties = IInterface_PlayerCharacter::Execute_GetCharacterPropertiesForTraversal(Owner);
 	}
+	return IsValid(CharacterProperties.Mesh) && IsValid(CharacterProperties.Capsule);
+}
 
-	// 妫€鏌?Owner 鐨?ASC 鏄惁鎷ユ湁鏀诲嚮绫?GameplayTag锛圕ombo.Attack.*锛夛紝鑻ユ湁鍒欎腑姝?
+ETraversalAttempt UTraversalComponent::EvaluateTraversal(const FTraversalCheckInputs& Inputs,
+	FTraversalCheckResult& OutResult, EDrawDebugTrace::Type DebugType)
+{
+	OutResult = FTraversalCheckResult();
+	if (bIsDoingTraversalAction) return ETraversalAttempt::Busy;
+	if (!RefreshCharacterProperties()) return ETraversalAttempt::InvalidOwner;
+	AActor* Owner = GetOwner();
 	IAbilitySystemInterface* AbilitySystemInterface = Cast<IAbilitySystemInterface>(Owner);
 	if (AbilitySystemInterface)
 	{
@@ -592,40 +590,34 @@ void UTraversalComponent::TryTraversalAction(FTraversalCheckInputs Inputs, TEnum
 			FGameplayTagContainer AttackTagContainer = FGameplayTagContainer::CreateFromArray(AttackTags);
 			if (ASC->HasAnyMatchingGameplayTags(AttackTagContainer))
 			{
-				// 姝ｅ湪鏀诲嚮涓紝涓嶈兘璺戦叿
-				TraversalCheckFailed = true;
-				MontageSelectionFailed = true;
-				return;
+				return ETraversalAttempt::Blocked;
 			}
 		}
 	}
 
-	// 鑾峰彇 ActorLocation銆佽兌鍥婂崐寰?鍗婇珮
-	ActorLocation = Owner->GetActorLocation();
-	if (CharacterProperties.Capsule)
-	{
-		CapsuleRadius = CharacterProperties.Capsule->GetScaledCapsuleRadius();
-		CapsuleHalfHeight = CharacterProperties.Capsule->GetScaledCapsuleHalfHeight();
-	}
+	FTraversalCheckResult Candidate;
+	TArray<FName> Tags;
+	const ETraversalAttempt Probe = DetectObstacle(Inputs, DebugType, Candidate, Tags);
+	if (Probe != ETraversalAttempt::Ready) return Probe;
+	if (!SelectMontage(Candidate)) return ETraversalAttempt::NoMontage;
+	if (TagCompare(Tags, Candidate.ActionType)) return ETraversalAttempt::Banned;
+	OutResult = MoveTemp(Candidate);
+	return ETraversalAttempt::Ready;
+}
 
-	// 璇诲彇鎺у埗鍙板彉閲?
-	DrawDebugLevel = UKismetSystemLibrary::GetConsoleVariableIntValue(TEXT("DDCvar.Traversal.DrawDebugLevel"));
-	DrawDebugDuration = UKismetSystemLibrary::GetConsoleVariableFloatValue(TEXT("DDCvar.Traversal.DrawDebugDuration"));
-
-
-	// 鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺?
-	//  Phase 1 (then_1): 鍒濆鍓嶅悜鎵ā + 杈圭紭妫€娴?
-	// 鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺?
-
-	// 璁＄畻鍒濆鎵ā鐨勮捣鐐瑰拰缁堢偣
-	// Start = ActorLocation + Inputs.TraceOriginOffset
+ETraversalAttempt UTraversalComponent::DetectObstacle(const FTraversalCheckInputs& Inputs,
+	EDrawDebugTrace::Type DebugType, FTraversalCheckResult& TraversalCheckResult, TArray<FName>& TagsToCompare)
+{
+	const FVector ActorLocation = GetOwner()->GetActorLocation();
+	FHitResult TopSweepResult;
+	const int32 DrawDebugLevel = UKismetSystemLibrary::GetConsoleVariableIntValue(TEXT("DDCvar.Traversal.DrawDebugLevel"));
+	const float DrawDebugDuration = UKismetSystemLibrary::GetConsoleVariableFloatValue(TEXT("DDCvar.Traversal.DrawDebugDuration"));
 	const FVector SweepStart = ActorLocation + Inputs.TraceOriginOffset;
 	// End = Start + (Inputs.TraceForwardDirection * Inputs.TraceForwardDistance) + Inputs.TraceEndOffset
 	const FVector SweepEnd = SweepStart +
 		(Inputs.TraceForwardDirection * Inputs.TraceForwardDistance) +
 		Inputs.TraceEndOffset;
 
-	// 鍒濆鍓嶅悜 CapsuleTraceByChannel
 	TArray<AActor*> ActorsToIgnore;
 	EDrawDebugTrace::Type InitialDebugDrawType = (DrawDebugLevel >= 2)
 		                                             ? static_cast<EDrawDebugTrace::Type>(DebugType)
@@ -638,42 +630,30 @@ void UTraversalComponent::TryTraversalAction(FTraversalCheckInputs Inputs, TEnum
 
 	if (!bInitialHit)
 	{
-		// 娌℃湁鍛戒腑闅滅鐗╋紝璺戦叿妫€娴嬪け璐?
-		TraversalCheckFailed = true;
-		MontageSelectionFailed = false;
-		return;
+		return ETraversalAttempt::NoObstacle;
 	}
 
-	// 鍛戒腑浜嗛殰纰嶇墿锛屾鏌ュ懡涓?Actor 鐨?Tags 鏄惁鍖呭惈 "CantTraversal"
 	if (AActor* HitActor = TopSweepResult.GetActor())
 	{
 		for (const FName& Tag : HitActor->Tags)
 		{
 			if (Tag == FName(TEXT("CantTraversal")))
 			{
-				// 璇?Actor 琚爣璁颁负涓嶅彲璺戦叿
-				TraversalCheckFailed = true;
-				MontageSelectionFailed = false;
-				return;
+				return ETraversalAttempt::Banned;
 			}
 		}
 	}
 
-	// 鏀堕泦 TagsToCompare = HitActor.Tags + HitComponent.ComponentTags
 	TagsToCompare = TopSweepResult.GetActor() ? TopSweepResult.GetActor()->Tags : TArray<FName>();
 	if (UPrimitiveComponent* HitComp = TopSweepResult.GetComponent())
 	{
 		TagsToCompare.Append(HitComp->ComponentTags);
 	}
 
-	// 璁剧疆 TraversalCheckResult.HitComponent
-
 	TraversalCheckResult.HitComponent = TopSweepResult.GetComponent();
 
-	// 璋冪敤 TryAndCalculateLedges 杩涜杈圭紭妫€娴嬶紙C++ 鍑芥暟搴擄級
 	UTraversalCalculationsFunctionLibrary::TryAndCalculateLedges(this, TopSweepResult, TraversalCheckResult);
 
-	// 璋冭瘯缁樺埗锛欴rawDebugLevel >= 1 鏃剁粯鍒?FrontLedge 鍜?BackLedge 鐨勭悆浣?
 	if (DrawDebugLevel >= 1)
 	{
 		if (TraversalCheckResult.bHasFrontLedge)
@@ -688,30 +668,33 @@ void UTraversalComponent::TryTraversalAction(FTraversalCheckInputs Inputs, TEnum
 		}
 	}
 
-	// 鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺?
-	//  Phase 2 (then_2): HasRoom 妫€鏌?鈥?鍓?鍚庤竟缂樼┖闂淬€佸悗閮ㄥ湴闈?
-	// 鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺?
-
-	// 妫€鏌ユ槸鍚︽湁鍓嶄晶杈圭紭
 	if (!TraversalCheckResult.bHasFrontLedge)
 	{
-		TraversalCheckFailed = true;
-		MontageSelectionFailed = false;
-		return;
+		return ETraversalAttempt::InvalidLedge;
 	}
 
-	// 璁＄畻 HasRoomCheck_FrontLedgeLocation
-	// = FrontLedgeLocation + (FrontLedgeNormal * (CapsuleRadius + 2.0)) + FVector(0, 0, CapsuleHalfHeight + 2.0)
-	HasRoomCheck_FrontLedgeLocation = TraversalCheckResult.FrontLedgeLocation
+	return CheckClearance(TopSweepResult, DebugType, TraversalCheckResult)
+		? ETraversalAttempt::Ready : ETraversalAttempt::NoClearance;
+}
+
+bool UTraversalComponent::CheckClearance(const FHitResult& TopSweepResult,
+	EDrawDebugTrace::Type DebugType, FTraversalCheckResult& TraversalCheckResult)
+{
+	const FVector ActorLocation = GetOwner()->GetActorLocation();
+	const float CapsuleRadius = CharacterProperties.Capsule->GetScaledCapsuleRadius();
+	const float CapsuleHalfHeight = CharacterProperties.Capsule->GetScaledCapsuleHalfHeight();
+	const TArray<AActor*> ActorsToIgnore;
+	const int32 DrawDebugLevel = UKismetSystemLibrary::GetConsoleVariableIntValue(TEXT("DDCvar.Traversal.DrawDebugLevel"));
+	const float DrawDebugDuration = UKismetSystemLibrary::GetConsoleVariableFloatValue(TEXT("DDCvar.Traversal.DrawDebugDuration"));
+	const FVector HasRoomCheck_FrontLedgeLocation = TraversalCheckResult.FrontLedgeLocation
 		+ (TraversalCheckResult.FrontLedgeNormal * (CapsuleRadius + 2.0))
 		+ FVector(0.0, 0.0, CapsuleHalfHeight + 2.0);
 
-	// 鍓嶈竟缂樼┖闂存鏌ワ細浠?ActorLocation 鎵ā鍒?HasRoomCheck_FrontLedgeLocation
 	FHitResult FrontRoomHitResult;
 	EDrawDebugTrace::Type FrontRoomDebugDrawType = (DrawDebugLevel >= 3)
 		                                               ? static_cast<EDrawDebugTrace::Type>(DebugType)
 		                                               : EDrawDebugTrace::None;
-	bool bFrontRoomHit = UKismetSystemLibrary::CapsuleTraceSingle(
+	UKismetSystemLibrary::CapsuleTraceSingle(
 		this, ActorLocation, HasRoomCheck_FrontLedgeLocation, CapsuleRadius, CapsuleHalfHeight,
 		UEngineTypes::ConvertToTraceType(ECC_Visibility), bTraceComplex, ActorsToIgnore,
 		FrontRoomDebugDrawType, FrontRoomHitResult, true,
@@ -722,23 +705,17 @@ void UTraversalComponent::TryTraversalAction(FTraversalCheckInputs Inputs, TEnum
 	if (bFrontRoomBlocked)
 	{
 		TraversalCheckResult.bHasFrontLedge = false;
-		TraversalCheckFailed = true;
-		MontageSelectionFailed = false;
-		return;
+		return false;
 	}
 
-	// 鍛戒腑浜?= 鏈夐殰纰嶇墿锛岃绠?ObstacleHeight
 	// ObstacleHeight = Abs((ActorLocation.Z - CapsuleHalfHeight) - FrontLedgeLocation.Z)
 	const double ActorBaseZ = ActorLocation.Z - CapsuleHalfHeight;
 	TraversalCheckResult.ObstacleHeight = FMath::Abs(ActorBaseZ - TraversalCheckResult.FrontLedgeLocation.Z);
 
-	// 璁＄畻 HasRoomCheck_BackLedgeLocation
-	// = BackLedgeLocation + (BackLedgeNormal * (CapsuleRadius + 2.0)) + FVector(0, 0, CapsuleHalfHeight + 2.0)
-	HasRoomCheck_BackLedgeLocation = TraversalCheckResult.BackLedgeLocation
+	const FVector HasRoomCheck_BackLedgeLocation = TraversalCheckResult.BackLedgeLocation
 		+ (TraversalCheckResult.BackLedgeNormal * (CapsuleRadius + 2.0))
 		+ FVector(0.0, 0.0, CapsuleHalfHeight + 2.0);
 
-	// 鍚庤竟缂樼┖闂存鏌ワ細浠?HasRoomCheck_FrontLedgeLocation 鎵ā鍒?HasRoomCheck_BackLedgeLocation
 	FHitResult BackRoomHitResult;
 	EDrawDebugTrace::Type BackRoomDebugDrawType = (DrawDebugLevel >= 3)
 		                                              ? static_cast<EDrawDebugTrace::Type>(DebugType)
@@ -751,14 +728,9 @@ void UTraversalComponent::TryTraversalAction(FTraversalCheckInputs Inputs, TEnum
 
 	if (!bBackRoomHit)
 	{
-		// 鍚庤竟缂樼┖闂存鏌ラ€氳繃锛堟湁绌洪棿瓒婅繃闅滅鐗╋級
 		// ObstacleDepth = VectorLengthXY(FrontLedgeLocation - BackLedgeLocation)
 		TraversalCheckResult.ObstacleDepth = FVector::DistXY(
 			TraversalCheckResult.FrontLedgeLocation, TraversalCheckResult.BackLedgeLocation);
-
-		// 缁х画鍒板悗閮ㄥ湴闈㈡鏌?
-		// 鍚庨儴鍦伴潰鎵ā璧风偣 = HasRoomCheck_BackLedgeLocation
-		// 鍚庨儴鍦伴潰鎵ā缁堢偣 = (BackLedgeLocation + BackLedgeNormal * (CapsuleRadius + 2.0)) - FVector(0, 0, 50.0)
 
 		const FVector BackFloorEnd = (TraversalCheckResult.BackLedgeLocation
 				+ (TraversalCheckResult.BackLedgeNormal * (CapsuleRadius + 2.0)))
@@ -774,10 +746,8 @@ void UTraversalComponent::TryTraversalAction(FTraversalCheckInputs Inputs, TEnum
 			BackFloorDebugDrawType, BackFloorHitResult, true,
 			FLinearColor::Red, FLinearColor::Green, DrawDebugDuration);
 
-
 		if (bBackFloorHit)
 		{
-			// 鎵惧埌浜嗗悗閮ㄥ湴闈?
 			TraversalCheckResult.bHasBackFloor = true;
 			TraversalCheckResult.BackFloorLocation = BackFloorHitResult.ImpactPoint;
 			// BackLedgeHeight = Abs(ImpactPoint.Z - BackLedgeLocation.Z)
@@ -786,38 +756,33 @@ void UTraversalComponent::TryTraversalAction(FTraversalCheckInputs Inputs, TEnum
 		}
 		else
 		{
-			// 娌℃湁鎵惧埌鍚庨儴鍦伴潰
 			TraversalCheckResult.bHasBackFloor = false;
 		}
 	}
 	else
 	{
-		// 鍚庤竟缂樼┖闂存鏌ユ湭閫氳繃锛堥殰纰嶇墿澶獎锛岃鑹叉棤娉曡秺杩囷級
 		// ObstacleDepth = VectorLengthXY(TopSweepResult.ImpactPoint - FrontLedgeLocation)
 		TraversalCheckResult.ObstacleDepth = FVector::DistXY(
 			TopSweepResult.ImpactPoint, TraversalCheckResult.FrontLedgeLocation);
 		TraversalCheckResult.bHasBackLedge = false;
 	}
 
-	// 鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺?
-	//  Phase 3 (then_3): Chooser 璇勪及 + 钂欏お濂囬€夋嫨
-	// 鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺?
+	return true;
+}
 
-	// 鑾峰彇 Mesh 鍜?AnimInstance
+bool UTraversalComponent::SelectMontage(FTraversalCheckResult& TraversalCheckResult)
+{
+	const int32 DrawDebugLevel = UKismetSystemLibrary::GetConsoleVariableIntValue(TEXT("DDCvar.Traversal.DrawDebugLevel"));
 	USkeletalMeshComponent* MeshComp = CharacterProperties.Mesh;
 	if (!MeshComp)
 	{
 
-		TraversalCheckFailed = true;
-		MontageSelectionFailed = false;
-		return;
+		return false;
 	}
 	UAnimInstance* AnimInstance = MeshComp->GetAnimInstance();
 	if (!AnimInstance)
 	{
-		TraversalCheckFailed = true;
-		MontageSelectionFailed = false;
-		return;
+		return false;
 	}
 
 	const bool bAnimInstanceImplementsMotionMatching =
@@ -832,23 +797,19 @@ void UTraversalComponent::TryTraversalAction(FTraversalCheckInputs Inputs, TEnum
 		IInterface_MotionMatching::Execute_SetInteractionTransform(AnimInstance, InteractionTransform);
 	}
 
-	// 鑾峰彇 PoseHistory
 	FPoseHistoryReference PoseHistory;
 	if (bAnimInstanceImplementsMotionMatching)
 	{
 		PoseHistory = IInterface_MotionMatching::Execute_GetPoseHistory(AnimInstance);
 	}
 
-	// 璁＄畻 DistanceToLedge = Distance(FrontLedgeLocation, MeshWorldLocation)
 	const FVector MeshWorldLocation = MeshComp->GetComponentLocation();
 	const double DistanceToLedge = FVector::Distance(TraversalCheckResult.FrontLedgeLocation, MeshWorldLocation);
 
 	// 评估 Chooser 表，动作类型由输出参数确定。
 	if (!TraversalMontagesChooser)
 	{
-		TraversalCheckFailed = true;
-		MontageSelectionFailed = false;
-		return;
+		return false;
 	}
 
 	FTraversalChooserInputs ChooserInputs(
@@ -933,7 +894,6 @@ void UTraversalComponent::TryTraversalAction(FTraversalCheckInputs Inputs, TEnum
 
 	UAnimMontage* ChosenMontage = Cast<UAnimMontage>(ChooserResult);
 
-	// 璁剧疆 TraversalCheckResult 涓殑钂欏お濂囩浉鍏冲瓧娈?
 	if (ChooserContext.Params.IsValidIndex(OutputContextIndex) && ChooserContext.Params[OutputContextIndex].IsValid())
 	{
 		const FStructView& OutputView = ChooserContext.Params[OutputContextIndex];
@@ -974,7 +934,6 @@ void UTraversalComponent::TryTraversalAction(FTraversalCheckInputs Inputs, TEnum
 	       ContextData.Num(),
 	       OutputContextIndex);
 
-	// 璋冭瘯鎵撳嵃锛欴rawDebugLevel >= 1
 	if (DrawDebugLevel >= 1)
 	{
 		const FString DebugString = FString::Printf(
@@ -996,38 +955,11 @@ void UTraversalComponent::TryTraversalAction(FTraversalCheckInputs Inputs, TEnum
 		                                  2.0f, TEXT("Traversal 2"));
 	}
 
-	// 鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺?
-	//  Phase 4 (then_4): 鏈€缁堥獙璇?+ 鎵ц璺戦叿鍔ㄤ綔
-	// 鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺?
-
-	// 楠岃瘉锛欰ctionType != None AND ChosenMontage 鏈夋晥
-	const bool bIsValid = (TraversalCheckResult.ActionType != ETraversalActionType::None) && IsValid(ChosenMontage);
-	if (!bIsValid)
-	{
-		TraversalCheckFailed = true;
-		MontageSelectionFailed = false;
-		return;
-	}
-
-	// ActionType 由 Chooser 输出；必须在写回后检查动作禁用标签，才能阻止对应的 Vault、Mantle 或 Hurdle。
-	if (TagCompare(TagsToCompare, TraversalCheckResult.ActionType))
-	{
-		TraversalCheckFailed = true;
-		MontageSelectionFailed = false;
-		return;
-	}
-
-	TraversalResult = TraversalCheckResult;
-
-	PerformTraversalAction();
-	ServerPerformTraversalAction(TraversalResult);
-
-	TraversalCheckFailed = false;
-	MontageSelectionFailed = false;
+	return TraversalCheckResult.ActionType != ETraversalActionType::None && IsValid(ChosenMontage);
 }
+
 void UTraversalComponent::SetWarpTargets()
 {
-	// SetWarpTargets C++ 瀹炵幇锛堜粠钃濆浘杩佺Щ锛?
 
 	UMotionWarpingComponent* MotionWarping = CharacterProperties.MotionWarping;
 	if (!MotionWarping)
@@ -1036,7 +968,6 @@ void UTraversalComponent::SetWarpTargets()
 		return;
 	}
 
-	// --- 鎻愬彇澶嶇敤鐨勯€氱敤鍙橀噺锛岄伩鍏嶅悗缁殑浣滅敤鍩熼噸瀹氫箟鍐茬獊 ---
 	const ETraversalActionType ActionType = TraversalResult.ActionType;
 	UAnimMontage* ChosenMontage = TraversalResult.ChosenMontage;
 	UE_LOG(LogTraversalComponent, Verbose,
@@ -1047,13 +978,9 @@ void UTraversalComponent::SetWarpTargets()
 	       *TraversalResult.BackLedgeLocation.ToCompactString(),
 	       *TraversalResult.BackFloorLocation.ToCompactString());
 
-	// 灞€閮ㄥ彉閲忥細鍔ㄧ敾涓?FrontLedge 鍒?BackLedge/BackFloor 鐨勮繍鍔ㄨ窛绂伙紙浠庢洸绾块噰鏍凤級
 	double AnimatedDistanceFromFrontLedgeToBackLedge = 0.0;
 	double AnimatedDistanceFromFrontLedgeToBackFloor = 0.0;
 
-	// 1. 鏃犳潯浠惰缃?FrontLedge warp target
-	// 浣嶇疆 = FrontLedgeLocation + (0, 0, 0.5)锛圸杞村井璋冭ˉ鍋胯兌鍥婂崐寰勶級
-	// 鏃嬭浆 = MakeRotFromX(-FrontLedgeNormal)锛堥潰鍚戦殰纰嶇墿鏂瑰悜锛?
 	const FVector FrontLedgeLocation = TraversalResult.FrontLedgeLocation;
 	const FVector FrontLedgeNormal = TraversalResult.FrontLedgeNormal;
 	const FVector TargetLocation = FrontLedgeLocation + FVector(0.0, 0.0, 0.5);
@@ -1068,8 +995,6 @@ void UTraversalComponent::SetWarpTargets()
 	const double DetectedDistanceFromFrontLedgeToBackLedge =
 		FVector(TraversalResult.BackLedgeLocation - FrontLedgeLocation).Size2D();
 
-
-	// 2. BackLedge warp target锛堟潯浠讹細ActionType == Hurdle || Vault锛?
 	const bool bIsHurdleOrVault = (ActionType == ETraversalActionType::Hurdle) || (ActionType == ETraversalActionType::Vault);
 
 	if (!bIsHurdleOrVault)
@@ -1112,16 +1037,13 @@ void UTraversalComponent::SetWarpTargets()
 			}
 			else
 			{
-				// 鍙栫0涓獥鍙ｏ紙棰勬湡鍙湁涓€涓?BackLedge 瀵归綈绐楀彛锛?
 				const FMotionWarpingWindowData& Window = WarpWindows[0];
 
-				// 鍦?warp 绐楀彛缁撴潫鏃跺埢閲囨牱鍔ㄧ敾鏇茬嚎鑾峰彇杩愬姩璺濈
 				float OutValue = 0.0f;
 				UAnimationWarpingLibrary::GetCurveValueFromAnimation(ChosenMontage, TEXT("Distance_From_Ledge"),
 				                                                     Window.EndTime, OutValue);
 				AnimatedDistanceFromFrontLedgeToBackLedge = OutValue;
 
-				// 璁剧疆 BackLedge锛氫綅缃洿鎺ヤ娇鐢紝鏃嬭浆涓洪粯璁?
 				const FVector BackLedgeLocation = TraversalResult.BackLedgeLocation;
 				MotionWarping->AddOrUpdateWarpTargetFromLocationAndRotation(
 					TEXT("BackLedge"), BackLedgeLocation, FRotator::ZeroRotator);
@@ -1133,8 +1055,6 @@ void UTraversalComponent::SetWarpTargets()
 		}
 	}
 
-
-	// 3. BackFloor warp target锛堟潯浠讹細ActionType == Hurdle锛?
 	const bool bIsHurdle = (ActionType == ETraversalActionType::Hurdle);
 
 	if (!bIsHurdle)
@@ -1173,9 +1093,6 @@ void UTraversalComponent::SetWarpTargets()
 				                                                     Window.EndTime, OutValue);
 				AnimatedDistanceFromFrontLedgeToBackFloor = OutValue;
 
-				// BackFloor 浣嶇疆璁＄畻锛?
-				// 娌?BackLedgeNormal 鏂瑰悜鍋忕Щ |DistBackLedge - DistBackFloor| 璺濈
-				// Z 杞寸洿鎺ヤ娇鐢ㄦ帰娴嬪埌鐨?BackFloorLocation.Z
 				const FVector BackLedgeLocation = TraversalResult.BackLedgeLocation;
 				const FVector BackLedgeNormal = TraversalResult.BackLedgeNormal;
 				const FVector BackFloorLocation = TraversalResult.BackFloorLocation;
@@ -1287,7 +1204,6 @@ bool UTraversalComponent::TagCompare(const TArray<FName>& TheComponentTags, ETra
 
 	return false;
 }
-
 
 FTraversalCheckResult UTraversalComponent::GetTraversalResult() const
 {

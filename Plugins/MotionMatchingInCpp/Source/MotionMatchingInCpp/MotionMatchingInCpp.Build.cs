@@ -26,6 +26,7 @@ public class MotionMatchingInCpp : ModuleRules
 			new string[]
 			{
 				"Core",
+				"PoseSearch",
 				// ... add other public dependencies that you statically link with here ...
 			}
 			);
@@ -39,7 +40,6 @@ public class MotionMatchingInCpp : ModuleRules
 				"Slate",
 				"SlateCore",
 				"AbilitySystemGameFeatureActions",
-				"PoseSearch",
 				"AnimGraphRuntime", 
 				"EnhancedInput",
 				"MotionWarping", 

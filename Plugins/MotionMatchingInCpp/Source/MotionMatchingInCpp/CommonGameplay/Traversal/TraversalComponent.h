@@ -14,6 +14,12 @@ class UPlayMontageHelpers;
 
 DECLARE_LOG_CATEGORY_EXTERN(LogTraversalComponent, Log, All);
 
+enum class ETraversalAttempt : uint8
+{
+	Ready, Started, Busy, Blocked, InvalidOwner, NoObstacle, InvalidLedge,
+	NoClearance, NoMontage, Banned, PlaybackFailed
+};
+
 UCLASS(ClassGroup = (Custom), meta = (BlueprintSpawnableComponent))
 class MOTIONMATCHINGINCPP_API UTraversalComponent : public UActorComponent
 {
@@ -82,7 +88,17 @@ public:
 	UPROPERTY(BlueprintReadWrite, EditDefaultsOnly, Category="默认")
 	bool bIsDoingTraversalAction;
 
+	/** Probe and evaluate the chooser without publishing, moving or playing a montage. */
+	ETraversalAttempt EvaluateTraversal(const FTraversalCheckInputs& Inputs, FTraversalCheckResult& OutResult,
+		EDrawDebugTrace::Type DebugType = EDrawDebugTrace::None);
+
 private:
+	ETraversalAttempt DetectObstacle(const FTraversalCheckInputs& Inputs, EDrawDebugTrace::Type DebugType,
+		FTraversalCheckResult& Result, TArray<FName>& Tags);
+	bool CheckClearance(const FHitResult& Hit, EDrawDebugTrace::Type DebugType, FTraversalCheckResult& Result);
+	bool SelectMontage(FTraversalCheckResult& Result);
+	bool RefreshCharacterProperties();
+
 	UPROPERTY(EditAnywhere, Category="默认")
 	TObjectPtr<USkeletalMeshComponent> Mesh;
 
