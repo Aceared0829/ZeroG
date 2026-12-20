@@ -32,10 +32,11 @@ await_server() {
 }
 launch server '/Game/ZeroG/Maps/Main/MainMap?listen' -port="$port"
 await_server "IpNetDriver listening on port $port"
-launch player "127.0.0.1:$port"
+launch player "127.0.0.1:$port" -PktLag=40
 await_server "Join succeeded"
 launch observer "127.0.0.1:$port" -TraversalObserver
 for pid in "${pids[@]}"; do wait "$pid"; done
+grep -q 'TRNET rejection restored state' "$out/player.log"
 for role in server player observer; do
     grep TRNET "$out/$role.log"
     grep -q 'TRNET PASS' "$out/$role.log"

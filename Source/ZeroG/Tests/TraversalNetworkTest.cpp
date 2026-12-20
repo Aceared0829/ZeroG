@@ -16,7 +16,7 @@
 
 namespace ZeroG::TraversalNetworkTest
 {
-static void SpawnBlock(UWorld* World, FVector Location, FVector Scale)
+static AStaticMeshActor* SpawnBlock(UWorld* World, FVector Location, FVector Scale)
 {
 	auto* Block = World->SpawnActor<AStaticMeshActor>(Location, FRotator::ZeroRotator);
 	auto* Mesh = Block->GetStaticMeshComponent();
@@ -26,13 +26,15 @@ static void SpawnBlock(UWorld* World, FVector Location, FVector Scale)
 	Block->SetActorScale3D(Scale);
 	Block->SetReplicates(true);
 	Block->SetReplicateMovement(true);
+	return Block;
 }
 
 static void Run()
 {
 	if (!FParse::Param(FCommandLine::Get(), TEXT("TraversalNetTest")) || !IsRunningGame()) return;
 	FTSTicker::GetCoreTicker().AddTicker(TEXT("TraversalNetTest"), .02f,
-		[Started = 0., Seen = false, Setup = false, Sent = false, Finished = 0.](float) mutable
+		[Started = 0., Seen = false, Setup = false, Sent = false, Finished = 0.,
+		 Obstacle = TWeakObjectPtr<AStaticMeshActor>(), Predicted = false, Rejected = false](float) mutable
 	{
 		UWorld* Game = nullptr;
 		for (const FWorldContext& Context : GEngine->GetWorldContexts())
@@ -47,7 +49,9 @@ static void Run()
 		{
 			if (Game->GetNumPlayerControllers() < 3) return true;
 			SpawnBlock(Game, FVector(0,0,4950), FVector(10,10,1));
-			SpawnBlock(Game, FVector(90,0,5042.5), FVector(.5,4,.85));
+			Obstacle = SpawnBlock(Game, FVector(90,0,5042.5), FVector(.5,4,.85));
+			// Actor tags are local to the server. The first request must be rejected, then retried.
+			Obstacle->Tags.Add(TEXT("CantTraversal"));
 			int32 Remote = 0;
 			for (auto It = Game->GetPlayerControllerIterator(); It; ++It)
 			{
@@ -77,15 +81,33 @@ static void Run()
 				UE_LOG(LogTemp, Display, TEXT("TRNET ready role=%d replicated=%d pos=%s"), int32(Hero->GetLocalRole()),
 					Component->GetIsReplicated(), *Pos.ToString());
 			}
+			if (Server && Obstacle.IsValid() && Now - Started > 3.5)
+			{
+				Obstacle->Tags.Remove(TEXT("CantTraversal"));
+				Obstacle.Reset();
+			}
 			if (!Server && !Observer && Hero->IsLocallyControlled() && Now - Started > 2 && !Sent)
 			{
 				Hero->GetController()->SetControlRotation(FRotator::ZeroRotator);
 				Hero->SetActorRotation(FRotator::ZeroRotator);
+				if (Predicted && !Rejected && !Component->bIsDoingTraversalAction && Now - Started < 3.5)
+				{
+					Rejected = !Hero->GetCharacterMovement()->IsFlying() &&
+						!Hero->GetAbilitySystemComponent()->HasMatchingGameplayTag(FGameplayTag::RequestGameplayTag(TEXT("Abilities.Traversal"))) &&
+						Component->TraversalResult.ActionType == ETraversalActionType::None;
+					if (Rejected) UE_LOG(LogTemp, Display, TEXT("TRNET rejection restored state"));
+				}
+				if (Predicted && (!Rejected || Now - Started < 5.)) continue;
 				const auto Status = Component->TryStartTraversal(Component->BuildTraversalCheckInputs());
 				UE_LOG(LogTemp, Display, TEXT("TRNET request status=%d pos=%s"), int32(Status), *Pos.ToString());
+				if (!Predicted)
+				{
+					Predicted = Status == ETraversalAttempt::Started;
+					continue;
+				}
 				Sent = true;
 			}
-			if (Component->bIsDoingTraversalAction && !Seen)
+			if ((Server || Observer || Sent) && Component->bIsDoingTraversalAction && !Seen)
 			{
 				Seen = true;
 				UE_LOG(LogTemp, Display, TEXT("TRNET active role=%d action=%d"), int32(Hero->GetLocalRole()), int32(Component->TraversalResult.ActionType));
