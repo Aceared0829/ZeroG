@@ -124,6 +124,14 @@ void AZeroGCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComp
 	}
 }
 
+bool AZeroGCharacter::CanStartTraversal() const
+{
+	const UAbilitySystemComponent* ASC = GetAbilitySystemComponent();
+	static const FGameplayTag Attack = FGameplayTag::RequestGameplayTag(TEXT("Combo.Attack"));
+	static const FGameplayTag Dodge = FGameplayTag::RequestGameplayTag(TEXT("Combo.Dodge"));
+	return ASC && !ASC->HasMatchingGameplayTag(Attack) && !ASC->HasMatchingGameplayTag(Dodge);
+}
+
 void AZeroGCharacter::RequestSwitchWeaponAttack()
 {
 	if (UAbilitySystemComponent* ASC = GetAbilitySystemComponent())

@@ -453,25 +453,9 @@ ETraversalAttempt UTraversalComponent::EvaluateTraversal(const FTraversalCheckIn
 	OutResult = FTraversalCheckResult();
 	if (bIsDoingTraversalAction || bFinishing) return ETraversalAttempt::Busy;
 	if (!RefreshCharacterProperties()) return ETraversalAttempt::InvalidOwner;
-	AActor* Owner = GetOwner();
-	IAbilitySystemInterface* AbilitySystemInterface = Cast<IAbilitySystemInterface>(Owner);
-	if (AbilitySystemInterface)
+	if (const auto* Policy = Cast<IInterface_PlayerCharacter>(GetOwner()); Policy && !Policy->CanStartTraversal())
 	{
-		if (UAbilitySystemComponent* ASC = AbilitySystemInterface->GetAbilitySystemComponent())
-		{
-			TArray<FGameplayTag> AttackTags;
-			AttackTags.Add(FGameplayTag::RequestGameplayTag(TEXT("Combo.Attack.Heavy.End")));
-			AttackTags.Add(FGameplayTag::RequestGameplayTag(TEXT("Combo.Attack.Heavy.Loop")));
-			AttackTags.Add(FGameplayTag::RequestGameplayTag(TEXT("Combo.Attack.Heavy.Start")));
-			AttackTags.Add(FGameplayTag::RequestGameplayTag(TEXT("Combo.Attack.Light")));
-			AttackTags.Add(FGameplayTag::RequestGameplayTag(TEXT("Combo.Attack.Special")));
-
-			FGameplayTagContainer AttackTagContainer = FGameplayTagContainer::CreateFromArray(AttackTags);
-			if (ASC->HasAnyMatchingGameplayTags(AttackTagContainer))
-			{
-				return ETraversalAttempt::Blocked;
-			}
-		}
+		return ETraversalAttempt::Blocked;
 	}
 
 	FTraversalCheckResult Candidate;
