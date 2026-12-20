@@ -35,13 +35,18 @@ namespace
 {
 // Pose matching can return the first sample of a long approach. Starting that far
 // back when already near the rail makes FrontLedge pull the capsule backwards.
-// Only trim the approach. Never seek through hand contact or an airborne catch.
-float MatchApproach(const UAnimMontage* Montage, float SelectedTime, double Distance, double Radius)
+// Only trim the approach, never advance beyond the start of hand contact.
+float MatchApproach(const UAnimMontage* Montage, float SelectedTime, double Distance, double Radius, bool bAirborne)
 {
 	TArray<FMotionWarpingWindowData> Windows;
 	UMotionWarpingUtilities::GetMotionWarpingWindowsForWarpTargetFromAnimation(
 		Montage, TEXT("FrontLedge"), Windows);
 	if (Windows.IsEmpty() || SelectedTime >= Windows[0].StartTime) return SelectedTime;
+
+	// A held jump has already covered the take-off and approach. Catch montages
+	// include that motion before FrontLedge; replaying it with collision ignored
+	// overshoots the rail and forces the warp to pull the character back.
+	if (bAirborne) return Windows[0].StartTime;
 
 	float Low = SelectedTime;
 	float High = Windows[0].StartTime;
@@ -859,12 +864,13 @@ bool UTraversalComponent::SelectMontage(FTraversalCheckResult& TraversalCheckRes
 		       OutputContextIndex);
 	}
 
-	if (IsValid(ChosenMontage) && CharacterProperties.MovementMode == OnGround &&
-		CharacterProperties.Speed > 0. && CharacterProperties.Capsule)
+	const bool bAirborne = CharacterProperties.MovementMode == InAir;
+	const bool bApproaching = CharacterProperties.MovementMode == OnGround && CharacterProperties.Speed > 0.;
+	if (IsValid(ChosenMontage) && CharacterProperties.Capsule && (bAirborne || bApproaching))
 	{
 		const double Distance = FVector::DistXY(TraversalCheckResult.FrontLedgeLocation, GetOwner()->GetActorLocation());
 		TraversalCheckResult.StartTime = MatchApproach(ChosenMontage, TraversalCheckResult.StartTime,
-			Distance, CharacterProperties.Capsule->GetScaledCapsuleRadius());
+			Distance, CharacterProperties.Capsule->GetScaledCapsuleRadius(), bAirborne);
 	}
 	TraversalCheckResult.ChosenMontage = ChosenMontage;
 	TraversalCheckResult.PlayRate = 1.0;
