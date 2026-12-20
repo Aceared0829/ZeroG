@@ -38,10 +38,10 @@ public:
 	TEnumAsByte<EFoleyEventSide> Side;
 	
 	UPROPERTY(EditAnywhere,BlueprintReadWrite)
-	float VolumeMultiplier;
+	double VolumeMultiplier;
 	
 	UPROPERTY(EditAnywhere,BlueprintReadWrite)
-	float PitchMultiplier;
+	double PitchMultiplier;
 	
 	UPROPERTY(EditAnywhere,BlueprintReadWrite)
 	TObjectPtr<UDataAsset_FoleyAudioBank> DefaultBank;
