@@ -28,8 +28,6 @@ protected:
 	
 	virtual FString GetNotifyName_Implementation() const override;
 	                       
-private:
-	TWeakObjectPtr<UHitDetectionComponent> HitDetectionComponent;
 
 public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, DisplayName="命中检测类型", Category="AttackHitDetection|AnimNotifyState")

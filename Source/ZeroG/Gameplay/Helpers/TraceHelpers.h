@@ -1,5 +1,4 @@
 ﻿// ZeroG TraceHelpers — 攻击命中检测公共去重逻辑
-// 消除 WeaponComponent 与 HitDetectionComponent 中 ~450 行重复代码
 
 #pragma once
 
@@ -17,8 +16,7 @@ namespace TraceHelpers
 	template <typename TFunc>
 	FORCEINLINE void ProcessSingleHit(const FHitResult& HitResult, TSet<AActor*>& HitSet, TFunc&& HandleFunc)
 	{
-		AActor* HitActor = HitResult.GetActor();
-		if (HitActor)
+		if (AActor* HitActor = HitResult.GetActor())
 		{
 			bool bAlreadyInSet = false;
 			HitSet.Add(HitActor, &bAlreadyInSet);
@@ -40,8 +38,7 @@ namespace TraceHelpers
 	{
 		for (const FHitResult& Hit : HitResults)
 		{
-			AActor* HitActor = Hit.GetActor();
-			if (HitActor)
+			if (AActor* HitActor = Hit.GetActor())
 			{
 				bool bAlreadyInSet = false;
 				HitSet.Add(HitActor, &bAlreadyInSet);

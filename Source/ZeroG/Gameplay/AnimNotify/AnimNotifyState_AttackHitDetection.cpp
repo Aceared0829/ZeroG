@@ -5,31 +5,17 @@
 
 #include "Components/SkeletalMeshComponent.h"
 
-#include "ZeroG/Gameplay/Interface/AttackSystemInterface.h"
+#include "AttackNotifyHelpers.h"
 
 void UAnimNotifyState_AttackHitDetection::NotifyBegin(USkeletalMeshComponent* MeshComp, UAnimSequenceBase* Animation,
                                                       float TotalDuration, const FAnimNotifyEventReference& EventReference)
 {
 	Super::NotifyBegin(MeshComp, Animation, TotalDuration, EventReference);
-	AActor* OwnerActor = MeshComp->GetOwner();
-	if(OwnerActor&&OwnerActor->GetClass()->ImplementsInterface(UAttackSystemInterface::StaticClass()))
+	if (UHitDetectionComponent* Detection = ZeroG::AttackNotify::GetDetection(MeshComp))
 	{
-		if (HitDetectionComponent = IAttackSystemInterface::Execute_GetHitDetectionComponent(OwnerActor);
-			HitDetectionComponent.IsValid())
-		{
-			HitDetectionComponent.Get()->UpdateSocketLocationsByDetectionType(DetectionType);
-			HitDetectionComponent.Get()->UpdateSocketLocationLastFrameByDetectionType(DetectionType);
-			HitDetectionComponent->ClearActorsBeHit(DetectionType);
-		}
-		else
-		{
-			UE_LOG(LogTemp, Warning,
-			       TEXT("Owner actor implements IHitDetectionInterface but GetHitDetectionComponent returned null!"));
-		}
-	}
-	else
-	{
-		UE_LOG(LogTemp, Warning, TEXT("Owner actor does not implement IHitDetectionInterface!"));
+		Detection->UpdateSocketLocationsByDetectionType(DetectionType);
+		Detection->UpdateSocketLocationLastFrameByDetectionType(DetectionType);
+		Detection->ClearActorsBeHit(DetectionType);
 	}
 }
 
@@ -37,13 +23,9 @@ void UAnimNotifyState_AttackHitDetection::NotifyTick(USkeletalMeshComponent* Mes
 	float FrameDeltaTime, const FAnimNotifyEventReference& EventReference)
 {
 	Super::NotifyTick(MeshComp, Animation, FrameDeltaTime, EventReference);
-	if (HitDetectionComponent.IsValid())
+	if (UHitDetectionComponent* Detection = ZeroG::AttackNotify::GetDetection(MeshComp))
 	{
-		HitDetectionComponent.Get()->DoAttackTraceByDetectionType(DetectionType);
-	}
-	else
-	{
-		UE_LOG(LogTemp, Warning, TEXT("HitDetectionComponent is not valid during NotifyTick!"));
+		Detection->DoAttackTraceByDetectionType(DetectionType);
 	}
 }
 
@@ -51,15 +33,11 @@ void UAnimNotifyState_AttackHitDetection::NotifyEnd(USkeletalMeshComponent* Mesh
 	const FAnimNotifyEventReference& EventReference)
 {
 	Super::NotifyEnd(MeshComp, Animation, EventReference);
-	if (HitDetectionComponent.IsValid())
+	if (UHitDetectionComponent* Detection = ZeroG::AttackNotify::GetDetection(MeshComp))
 	{
-		HitDetectionComponent.Get()->UpdateSocketLocationsByDetectionType(DetectionType);
-		HitDetectionComponent.Get()->UpdateSocketLocationLastFrameByDetectionType(DetectionType);
-		HitDetectionComponent->ClearActorsBeHit(DetectionType);
-	}
-	else
-	{
-		UE_LOG(LogTemp, Warning, TEXT("HitDetectionComponent is not valid during NotifyEnd!"));
+		Detection->UpdateSocketLocationsByDetectionType(DetectionType);
+		Detection->UpdateSocketLocationLastFrameByDetectionType(DetectionType);
+		Detection->ClearActorsBeHit(DetectionType);
 	}
 }
 
