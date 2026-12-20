@@ -14,6 +14,7 @@ void UUserWidget_ComboCompDebug::NativeConstruct()
 {
 	Super::NativeConstruct();
 	TryResolveComboComponent();
+	DisplayedCounts = FIntVector::ZeroValue;
 	InitializeTextBaseOnConstruct();
 }
 
@@ -62,20 +63,18 @@ void UUserWidget_ComboCompDebug::UpdateKongFuCountNumberByTick()
 		return;
 	}
 
-	if (ComboCompRef.IsValid())
+	const UComboComponent* Combo = ComboCompRef.Get();
+	auto UpdateCount = [](UTextBlock* Label, int32& Displayed, int32 Value)
 	{
-		TextBlock_LightAttackNumber->SetText(
-			FText::FromString(FString::Printf(TEXT("%d"), ComboCompRef.Get()->LightAttackCount)));
-		TextBlock_SpecialAttackNumber->SetText(
-			FText::FromString(FString::Printf(TEXT("%d"), ComboCompRef.Get()->SpecialAttackCount)));
-		TextBlock_KongFuAttackNumber->SetText(
-			FText::FromString(FString::Printf(TEXT("%d"), ComboCompRef.Get()->KongFuAttackCount)));
-	}
-	else if (!bHasLoggedMissingAttackSystem)
-	{
-		bHasLoggedMissingAttackSystem = true;
-		UE_LOG(LogTemp, Warning, TEXT("UUserWidget_ComboCompDebug: Combo component is unavailable."));
-	}
+		if (Displayed != Value)
+		{
+			Label->SetText(FText::AsNumber(Value));
+			Displayed = Value;
+		}
+	};
+	UpdateCount(TextBlock_LightAttackNumber, DisplayedCounts.X, Combo->LightAttackCount);
+	UpdateCount(TextBlock_SpecialAttackNumber, DisplayedCounts.Y, Combo->SpecialAttackCount);
+	UpdateCount(TextBlock_KongFuAttackNumber, DisplayedCounts.Z, Combo->KongFuAttackCount);
 }
 
 bool UUserWidget_ComboCompDebug::TryResolveComboComponent()

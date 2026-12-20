@@ -50,14 +50,14 @@ struct FAttributeSet_PlayerStateBaseValueRecord
 
 public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadWrite, Category="Attribute")
-	float MaxHealth;
+	float MaxHealth = 0.0f;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadWrite, Category="Attribute")
-	float Attack;
+	float Attack = 0.0f;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadWrite, Category="Attribute")
-	float Defense;
+	float Defense = 0.0f;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadWrite, Category="Attribute")
-	float DamageReductionPercent;
+	float DamageReductionPercent = 0.0f;
 };

@@ -121,28 +121,28 @@ public:
 	// 运行态实例 — NewObject 实例化后存储于此，供其他类直接访问
 	// ═══════════════════════════════════════════════════════
 
-	UPROPERTY()
+	UPROPERTY(Transient)
 	TArray<TObjectPtr<UGameplayMontage>> LightAttackMontages;
 
-	UPROPERTY()
+	UPROPERTY(Transient)
 	TArray<TObjectPtr<UGameplayMontage>> SpecialAttackMontages;
 
-	UPROPERTY()
+	UPROPERTY(Transient)
 	TObjectPtr<UGameplayMontage> HeavyAttackStartMontage;
 
-	UPROPERTY()
+	UPROPERTY(Transient)
 	TObjectPtr<UGameplayMontage> HeavyAttackChargeMontage;
 
-	UPROPERTY()
+	UPROPERTY(Transient)
 	TObjectPtr<UGameplayMontage> HeavyAttackReleaseMontage;
 
-	UPROPERTY()
+	UPROPERTY(Transient)
 	TArray<TObjectPtr<UGameplayMontage>> KongFuAttackMontages;
 
-	UPROPERTY()
+	UPROPERTY(Transient)
 	TObjectPtr<UGameplayMontage> SpecialKongFuAttackMontage;
 
-	UPROPERTY()
+	UPROPERTY(Transient)
 	TObjectPtr<UGameplayMontage> SwitchWeaponAttackMontage;
 
 public:

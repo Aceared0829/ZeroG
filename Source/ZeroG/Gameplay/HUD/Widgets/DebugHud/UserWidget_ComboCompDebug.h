@@ -50,6 +50,7 @@ private:
 	bool TryResolveComboComponent();
 	bool AreTextBlocksBound() const;
 
+	FIntVector DisplayedCounts = FIntVector::ZeroValue;
 	bool bHasLoggedMissingAttackSystem = false;
 	bool bHasLoggedMissingBinding = false;
 };

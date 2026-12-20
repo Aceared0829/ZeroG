@@ -103,6 +103,7 @@ public:
 	 **/
 	UFUNCTION(BlueprintCallable,DisplayName="更新攻击动画蒙太奇",Category="Combo")
 	void UpdateAttackMontage(const FGameplayTag& NewKongFuGameplayTag);
+	UGameplayMontage* FindSwitchAttack(const FGameplayTag& TargetTag) const;
 	
 	/*
 	 * 缓存一下当前要播放的连击动画数据，避免每次播放动画都要去数据资源里找一遍，直接从这里拿就好了
@@ -140,25 +141,13 @@ private:
 
 	// BeginPlay 异步预加载所有连招 DataAsset 的 BP 类并实例化
 	void PreLoadComboAssetClasses();
-	// 全部 DataAsset 加载完成后，一次性批量异步加载所有动画资产
-	void PreLoadAllAnimationsFromAllAssets();
-	// 同步从已实例化的 DataAsset 中拷 UGameplayMontage* 指针到缓存数组
 	void ResolveComboCacheFromAsset(UDataAsset_ComboOfMontage* Asset);
-	// 收集当前缓存中所有 UGameplayMontage 的 TSoftObjectPtr<UAnimMontage> 并异步加载（兜底）
-	void PreLoadAnimationAssets();
-	// 直接对已去重的动画路径集合发起异步加载（并行预载用）
-	void PreLoadAnimPaths(const TSet<FSoftObjectPath>& AnimPaths);
+	TWeakObjectPtr<UDataAsset_ComboOfMontage> ActiveComboAsset;
 
-	/**
-	 * Combo 攻击动画预加载句柄，防止 GC 回收已预载的 UAnimMontage 资产。
-	 * 覆盖：PreLoadAllAnimationsFromAllAssets、PreLoadAnimationAssets、PreLoadAnimPaths。
-	 */
-	mutable TSharedPtr<FStreamableHandle> CachedComboStreamableHandle;
-
-	/**
-	 * Dodge 闪避动画独立预加载句柄（★ 修复：之前共用 CachedComboStreamableHandle 会被覆盖导致 GC 回收）
-	 */
-	mutable TSharedPtr<FStreamableHandle> CachedDodgeStreamableHandle;
+	// 连招和闪避各自持有资源，切换武器不替换预载句柄。
+	TSharedPtr<FStreamableHandle> CachedComboStreamableHandle;
+	TSharedPtr<FStreamableHandle> DodgeDataHandle;
+	TSharedPtr<FStreamableHandle> CachedDodgeStreamableHandle;
 
 	// ─── 性能调试 ────────────────────────────────────
 	/** 开启预加载状态 HUD */
