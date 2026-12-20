@@ -1,0 +1,130 @@
+#if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
+#include "AbilitySystemComponent.h"
+#include "Animation/AnimInstance.h"
+#include "Animation/AnimMontage.h"
+#include "Components/StaticMeshComponent.h"
+#include "Containers/Ticker.h"
+#include "Engine/GameViewportClient.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/World.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/PlayerController.h"
+#include "HAL/IConsoleManager.h"
+#include "InputKeyEventArgs.h"
+#include "UnrealClient.h"
+#include "ZeroG/Player/ZeroGCharacter.h"
+
+namespace ZeroG::TraversalTest
+{
+struct FScenario
+{
+	const TCHAR* Name;
+	double Depth;
+	double Height;
+	bool bDrop;
+	const TCHAR* Action;
+};
+
+static constexpr FScenario Cases[] = {
+	{TEXT("Flat"), 0, 0, false, TEXT("")},
+	{TEXT("Rail"), 50, 85, false, TEXT("Hurdle")},
+	{TEXT("Drop"), 50, 85, true, TEXT("Vault")},
+	{TEXT("Platform"), 400, 115, false, TEXT("Mantle")},
+	{TEXT("Forbidden"), 50, 85, false, TEXT("")},
+};
+
+static UStaticMeshComponent* SpawnBox(UWorld* World, FVector Location, FVector Size)
+{
+	AActor* Box = World->SpawnActor<AActor>();
+	UStaticMeshComponent* Mesh = NewObject<UStaticMeshComponent>(Box);
+	Box->SetRootComponent(Mesh);
+	Mesh->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube")));
+	Mesh->SetWorldLocation(Location);
+	Mesh->SetWorldScale3D(Size / 100.0);
+	Mesh->SetCollisionProfileName(TEXT("BlockAll"));
+	Mesh->RegisterComponent();
+	return Mesh;
+}
+
+// Standalone game only. Each trial gets its own lane above MainMap, with no saved level changes.
+static void Run(UWorld* World)
+{
+	if (!World || World->WorldType != EWorldType::Game || World->GetNetMode() != NM_Standalone ||
+		!FParse::Param(FCommandLine::Get(), TEXT("TraversalTest"))) return;
+
+	FTSTicker::GetCoreTicker().AddTicker(TEXT("TraversalGameTest"), 0.f,
+		[WeakWorld = MakeWeakObjectPtr(World), Frame = 0, Index = 0, Failed = false,
+		 Started = false, Jumped = false, Waiting = 0](float) mutable
+	{
+		UWorld* Game = WeakWorld.Get();
+		if (!Game) return false;
+		APlayerController* PC = Game->GetFirstPlayerController();
+		auto* Hero = PC ? Cast<AZeroGCharacter>(PC->GetPawn()) : nullptr;
+		if (!Hero || !Hero->GetAbilitySystemComponent())
+		{
+			if (++Waiting < 600) return true;
+			UE_LOG(LogTemp, Error, TEXT("TRTEST missing player"));
+			FPlatformMisc::RequestExit(false);
+			return false;
+		}
+		const FScenario& Trial = Cases[Index];
+		const FVector Origin(0, Index * 1000., 5000.);
+		auto* Movement = Hero->GetCharacterMovement();
+		const FGameplayTag Tag = FGameplayTag::RequestGameplayTag(TEXT("Abilities.Traversal"));
+		const bool Active = Hero->GetAbilitySystemComponent()->HasMatchingGameplayTag(Tag);
+		if (++Frame == 1)
+		{
+			SpawnBox(Game, Origin + FVector(-440, 0, -50), FVector(1000, 600, 100));
+			if (!Trial.bDrop) SpawnBox(Game, Origin + FVector(560, 0, -50), FVector(1000, 600, 100));
+			if (Trial.Depth > 0)
+			{
+				auto* Wall = SpawnBox(Game, Origin + FVector(65 + Trial.Depth / 2, 0, Trial.Height / 2),
+					FVector(Trial.Depth, 400, Trial.Height));
+				if (!*Trial.Action) Wall->GetOwner()->Tags.Add(TEXT("CantTraversal"));
+			}
+			Movement->StopMovementImmediately();
+			PC->SetControlRotation(FRotator::ZeroRotator);
+			Hero->SetActorLocationAndRotation(Origin + FVector(0, 0, 95), FRotator::ZeroRotator, false, nullptr, ETeleportType::TeleportPhysics);
+			Movement->SetMovementMode(MOVE_Falling);
+		}
+		if (Frame == 60 || Frame == 70)
+		{
+			PC->InputKey(FInputKeyEventArgs(Game->GetGameViewport()->Viewport, FInputDeviceId::CreateFromInternalId(0),
+				EKeys::SpaceBar, Frame == 60 ? IE_Pressed : IE_Released, Frame == 60 ? 1.f : 0.f, false, FPlatformTime::Cycles64()));
+		}
+		if (Frame > 60 && Active && !Started)
+		{
+			Started = true;
+			const FString Montage = GetNameSafe(Hero->GetMesh()->GetAnimInstance()->GetCurrentActiveMontage());
+			Failed |= !Montage.Contains(Trial.Action);
+			UE_LOG(LogTemp, Display, TEXT("TRTEST %s frame=%d montage=%s"), Trial.Name, Frame,
+				*Montage);
+		}
+		if (Frame > 60 && Movement->IsFalling() && Movement->Velocity.Z > 150) Jumped = true;
+		if (Frame < 220) return true;
+		const bool ExpectJump = !*Trial.Action;
+		Failed |= Active || Movement->IsFlying() || (ExpectJump ? !Jumped || Started : !Started);
+		const FVector End = Hero->GetActorLocation() - Origin;
+		if (!ExpectJump)
+		{
+			Failed |= End.X < 100 || (Trial.bDrop ? !Movement->IsFalling() : !Movement->IsMovingOnGround());
+			if (Trial.Depth > 200) Failed |= End.Z < Trial.Height + 70;
+		}
+		UE_LOG(LogTemp, Display, TEXT("TRTEST %s started=%d jump=%d active=%d mode=%d position=%s"),
+			Trial.Name, Started, Jumped, Active, int32(Movement->MovementMode), *(Hero->GetActorLocation() - Origin).ToString());
+		if (++Index < UE_ARRAY_COUNT(Cases))
+		{
+			Frame = 0;
+			Jumped = Started = false;
+			return true;
+		}
+		UE_LOG(LogTemp, Display, TEXT("TRTEST %s"), Failed ? TEXT("FAIL") : TEXT("PASS"));
+		FPlatformMisc::RequestExit(false);
+		return false;
+	});
+}
+
+static FAutoConsoleCommandWithWorld Command(TEXT("ZeroG.TestTraversal"), TEXT("MainMap traversal input regression"),
+	FConsoleCommandWithWorldDelegate::CreateStatic(&Run));
+}
+#endif
