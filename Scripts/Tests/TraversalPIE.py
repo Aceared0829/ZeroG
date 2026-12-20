@@ -12,7 +12,6 @@ class TraversalPIE:
         self.deadline = time.monotonic() + 45
         self.pressed = None
         self.released = False
-        self.respawned = False
         self.jumped = False
 
     def start(self):
@@ -42,11 +41,7 @@ class TraversalPIE:
             return False
         player = ue.GameplayStatics.get_player_pawn(world, 0)
         if not player:
-            pc = ue.GameplayStatics.get_player_controller(world, 0)
-            if pc and not self.respawned:
-                self.respawned = True
-                ue.GameplayStatics.get_game_mode(world).restart_player_at_transform(
-                    pc, ue.Transform(location=[0, 0, 700]))
+            # The game mode must supply a real PlayerStart. Never repair the spawn in the test.
             return False
         now = ue.GameplayStatics.get_time_seconds(world)
         if self.pressed is None:

@@ -15,7 +15,6 @@ class WeaponPoseTest:
         self.worlds = ue.get_editor_subsystem(ue.UnrealEditorSubsystem)
         self.deadline = time.monotonic() + 75
         self.started = False
-        self.respawned = False
         self.step = 0
         self.start_time = 0
         self.idle = False
@@ -49,12 +48,7 @@ class WeaponPoseTest:
             return False
         player = ue.GameplayStatics.get_player_pawn(world, 0)
         if not player:
-            # Without a viewport camera the origin can collide with the landscape.
-            controller = ue.GameplayStatics.get_player_controller(world, 0)
-            if controller and not self.respawned:
-                self.respawned = True
-                ue.GameplayStatics.get_game_mode(world).restart_player_at_transform(
-                    controller, ue.Transform(location=[0, 0, 700]))
+            # The game mode must supply a real PlayerStart. Never repair the spawn in the test.
             return False
         comp = player.get_component_by_class(ue.WeaponComponent)
         now = ue.GameplayStatics.get_time_seconds(world)
