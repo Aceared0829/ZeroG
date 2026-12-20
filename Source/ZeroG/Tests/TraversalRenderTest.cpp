@@ -109,6 +109,15 @@ static void Run(UWorld* World)
 			Ended = Frame;
 			UE_LOG(LogTemp, Display, TEXT("TRVIS %d end frame=%d pos=%s"), Index, Frame, *Rel.ToString());
 		}
+		if (Weapon && Began && (Frame == Began + 10 || (Ended && Frame == Ended + 12)))
+		{
+			AWeapon* Blade = Hero->WeaponComp->CurrentWeapon.Get();
+			const bool CorrectGrip = Blade && Blade == (Weapon == 1 ? Hero->WeaponComp->FirstWeapon : Hero->WeaponComp->SecondWeapon) &&
+				Blade->GetAttachParentSocketName() == (Ended ? Blade->EquipAttachSocketName : Blade->UnEquipAttachSocketName) &&
+				Blade->GetRootComponent()->GetRelativeTransform().Equals(FTransform::Identity, .01f);
+			Failed |= !CorrectGrip;
+			UE_LOG(LogTemp, Display, TEXT("TRVIS %d grip stowed=%d valid=%d"), Index, !Ended, CorrectGrip);
+		}
 		if (Press && Frame % 3 == 0)
 		{
 			const FVector Pelvis = Hero->GetRetargetedMesh()->GetSocketLocation(TEXT("pelvis")) - Origin;
