@@ -178,6 +178,9 @@ bool FTraversalChosenActionTagTest::RunTest(const FString& Parameters)
 	Obstacle->ComponentTags.Reset();
 	TestTrue(TEXT("Banned"), Traversal->EvaluateTraversal(Inputs, Candidate) == ETraversalAttempt::Banned);
 	Obstacle->GetOwner()->Tags.Reset();
+	Traversal->TraversalMontagesChooser = Chooser;
+	TestTrue(TEXT("Missing ASC cannot start"), Traversal->TryStartTraversal(Inputs) == ETraversalAttempt::PlaybackFailed);
+	TestNull(TEXT("Failed playback was not published"), Traversal->TraversalResult.ChosenMontage.Get());
 	Traversal->TraversalMontagesChooser = nullptr;
 	TestTrue(TEXT("Missing chooser"), Traversal->EvaluateTraversal(Inputs, Candidate) == ETraversalAttempt::NoMontage);
 	Inputs.TraceForwardDirection *= -1;

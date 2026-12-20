@@ -29,11 +29,7 @@ public:
 	UTraversalComponent();
 
 protected:
-	virtual void BeginPlay() override;
-
-public:
-	virtual void TickComponent(float DeltaTime, ELevelTick TickType,
-	                           FActorComponentTickFunction* ThisTickFunction) override;
+	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
 public:
 	/** Player forward speed, never lateral speed, extends the ground sweep. */
@@ -70,7 +66,6 @@ public:
 	UFUNCTION(BlueprintCallable)
 	void SetReplicationBehavior(bool ClientAuthoritative);
 
-    // return  bIsCanNotDo 
 	UFUNCTION(BlueprintCallable, Category="默认")
 	bool TagCompare(const TArray<FName>& TheComponentTags, ETraversalActionType CheckForThis);
 
@@ -85,14 +80,26 @@ public:
 	FTraversalCheckResult TraversalResult;
 
 public:
-	UPROPERTY(BlueprintReadWrite, EditDefaultsOnly, Category="默认")
+	UPROPERTY(BlueprintReadOnly, Transient, Category="Traversal")
 	bool bIsDoingTraversalAction;
 
 	/** Probe and evaluate the chooser without publishing, moving or playing a montage. */
 	ETraversalAttempt EvaluateTraversal(const FTraversalCheckInputs& Inputs, FTraversalCheckResult& OutResult,
 		EDrawDebugTrace::Type DebugType = EDrawDebugTrace::None);
 
+	ETraversalAttempt TryStartTraversal(const FTraversalCheckInputs& Inputs, EDrawDebugTrace::Type DebugType = EDrawDebugTrace::None);
+	void CancelTraversal();
+
 private:
+	bool BeginTraversal(const FTraversalCheckResult& Candidate);
+	void FinishTraversal(uint32 Id, bool bCompleted);
+	uint32 ActionId = 0;
+	bool bAddedIgnore = false;
+	bool bFinishing = false;
+	TEnumAsByte<EMovementMode> PreviousMode = MOVE_None;
+	uint8 PreviousCustomMode = 0;
+	TWeakObjectPtr<class UAbilitySystemComponent> ActiveAbilitySystem;
+
 	ETraversalAttempt DetectObstacle(const FTraversalCheckInputs& Inputs, EDrawDebugTrace::Type DebugType,
 		FTraversalCheckResult& Result, TArray<FName>& Tags);
 	bool CheckClearance(const FHitResult& Hit, EDrawDebugTrace::Type DebugType, FTraversalCheckResult& Result);

@@ -16,7 +16,6 @@
 #include "Kismet/KismetMathLibrary.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "MotionWarpingComponent.h"
-#include "TimerManager.h"
 #include "UObject/ConstructorHelpers.h"
 
 #include "MotionMatchingInCpp/CommonGameplay/GameplayHelpers/PlayMontageHelpers.h"
@@ -258,7 +257,7 @@ UObject* ResolveChooserObjectContext(UClass* ExpectedClass, UAnimInstance* AnimI
 
 UTraversalComponent::UTraversalComponent()
 {
-	PrimaryComponentTick.bCanEverTick = true;
+	PrimaryComponentTick.bCanEverTick = false;
 
 	MinLedgeWidth = 30.0f;
 	bPersistentShowTrace = false;
@@ -278,17 +277,6 @@ UTraversalComponent::UTraversalComponent()
 	{
 		TraversalMontagesChooser = ChooserFinder.Object;
 	}
-}
-
-void UTraversalComponent::BeginPlay()
-{
-	Super::BeginPlay();
-}
-
-void UTraversalComponent::TickComponent(float DeltaTime, ELevelTick TickType,
-                                        FActorComponentTickFunction* ThisTickFunction)
-{
-	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
 }
 
 FTraversalCheckInputs UTraversalComponent::BuildTraversalCheckInputs() const
@@ -311,213 +299,101 @@ FTraversalCheckInputs UTraversalComponent::BuildTraversalCheckInputs() const
 
 void UTraversalComponent::PerformTraversalAction()
 {
-	USkeletalMeshComponent* MeshComp = CharacterProperties.Mesh;
-	if (!MeshComp)
-	{
-		UE_LOG(LogTraversalComponent, Warning, TEXT("PerformTraversalAction: Mesh is not set in CharacterProperties."));
-		return;
-	}
-	UAnimMontage* MontageToPlay = TraversalResult.ChosenMontage;
-	if (!MontageToPlay)
-	{
-		UE_LOG(LogTraversalComponent, Warning, TEXT("PerformTraversalAction: MontageToPlay is not set in CharacterProperties."));
-		return;
-	}
-	UPlayMontageHelpers* MontageHelpers = UPlayMontageHelpers::Create(MeshComp, MontageToPlay);
-	if (!MontageHelpers)
-	{
-		UE_LOG(LogTraversalComponent, Warning, TEXT("PerformTraversalAction: MontageHelpers is not set in CharacterProperties."));
-		return;
-	}
-	ActiveMontageHelper = MontageHelpers;
-	auto FinishTraversalAction = [this, MontageHelpers](UAnimMontage* Montage, const TCHAR* EventName)
-	{
-		UE_LOG(LogTraversalComponent, Verbose,
-		       TEXT("PerformTraversalAction: Terminal montage event received. Event=%s Montage=%s Action=%s HelperState=%d"),
-		       EventName,
-		       *GetNameSafe(Montage),
-		       *TraversalActionToString(GetTraversalResult().ActionType),
-		       MontageHelpers ? static_cast<int32>(MontageHelpers->GetState()) : INDEX_NONE);
+	BeginTraversal(TraversalResult);
+}
 
-		if (ActiveMontageHelper == MontageHelpers)
-		{
-			ActiveMontageHelper = nullptr;
-		}
-		bIsDoingTraversalAction = false;
+bool UTraversalComponent::BeginTraversal(const FTraversalCheckResult& Candidate)
+{
+	if (bIsDoingTraversalAction || bFinishing || !RefreshCharacterProperties() ||
+		!IsValid(CharacterProperties.MotionWarping) || !IsValid(Candidate.ChosenMontage) ||
+		!Candidate.HitComponent || !CharacterProperties.Mesh->GetAnimInstance()) return false;
 
-		AActor* OwnerActor = GetOwner();
-		if (OwnerActor)
-		{
-			if (IAbilitySystemInterface* AbilitySystemInterface = Cast<IAbilitySystemInterface>(OwnerActor))
-			{
-				if (UAbilitySystemComponent* AbilitySystemComp = AbilitySystemInterface->GetAbilitySystemComponent())
-				{
-					FGameplayTagContainer GameplayTagsToRemove;
-					GameplayTagsToRemove.AddTagFast(FGameplayTag::RequestGameplayTag(FName("Abilities.Traversal")));
-					AbilitySystemComp->RemoveLooseGameplayTags(GameplayTagsToRemove);
-				}
-			}
-		}
+	auto* OwnerCharacter = Cast<ACharacter>(GetOwner());
+	auto* Movement = OwnerCharacter ? OwnerCharacter->GetCharacterMovement() : nullptr;
+	auto* Provider = Cast<IAbilitySystemInterface>(OwnerCharacter);
+	auto* ASC = Provider ? Provider->GetAbilitySystemComponent() : nullptr;
+	if (!Movement || !ASC) return false;
 
-		if (UMotionWarpingComponent* MotionWarping = CharacterProperties.MotionWarping)
-		{
-			MotionWarping->RemoveWarpTarget(TEXT("FrontLedge"));
-			MotionWarping->RemoveWarpTarget(TEXT("BackLedge"));
-			MotionWarping->RemoveWarpTarget(TEXT("BackFloor"));
-			UE_LOG(LogTraversalComponent, Verbose, TEXT("PerformTraversalAction: Removed traversal warp targets."));
-		}
+	UPlayMontageHelpers* Helper = UPlayMontageHelpers::Create(CharacterProperties.Mesh, Candidate.ChosenMontage);
+	if (!Helper) return false;
 
-		UPrimitiveComponent* HitComponent =  GetTraversalResult().HitComponent;
-		if (HitComponent && CharacterProperties.Capsule)
-		{
-			HitComponent->IgnoreComponentWhenMoving(CharacterProperties.Capsule,false);
-		}
-
-		EMovementMode NewMovementMode = EMovementMode::MOVE_Walking;
-		switch (GetTraversalResult().ActionType)
-		{
-		case ETraversalActionType::None:
-			NewMovementMode = EMovementMode::MOVE_Walking;
-			break;
-		case ETraversalActionType::Hurdle:
-			NewMovementMode = EMovementMode::MOVE_Walking;
-			break;
-		case ETraversalActionType::Vault:
-			NewMovementMode = EMovementMode::MOVE_Falling;
-			break;
-		case ETraversalActionType::Mantle:
-			NewMovementMode = EMovementMode::MOVE_Walking;
-			break;
-		}
-		SetMovementMode(NewMovementMode);
-
-		if (UWorld* World = GetWorld())
-		{
-			FTimerHandle TimerHandle;
-			TWeakObjectPtr<UTraversalComponent> WeakThis(this);
-			World->GetTimerManager().SetTimer(TimerHandle, [WeakThis]()
-			{
-				if (!WeakThis.IsValid())
-				{
-					return;
-				}
-				if (!WeakThis->GetOwner())
-				{
-					return;
-				}
-
-				WeakThis->SetReplicationBehavior(false);
-			}, 0.2f, false);
-		}
-		else
-		{
-			SetReplicationBehavior(false);
-		}
-	};
-	auto LogTraversalBlendOut = [this, MontageHelpers](UAnimMontage* Montage)
-	{
-		UE_LOG(LogTraversalComponent, Verbose,
-		       TEXT("PerformTraversalAction: Montage blend-out observed. Montage=%s Action=%s HelperState=%d"),
-		       *GetNameSafe(Montage),
-		       *TraversalActionToString(GetTraversalResult().ActionType),
-		       MontageHelpers ? static_cast<int32>(MontageHelpers->GetState()) : INDEX_NONE);
-	};
-	MontageHelpers->OnMontageCompleted.AddLambda(
-		[FinishTraversalAction](UAnimMontage* Montage)
-		{
-			FinishTraversalAction(Montage, TEXT("Completed"));
-		});
-	MontageHelpers->OnMontageBlendOut.AddLambda(
-		[LogTraversalBlendOut](UAnimMontage* Montage)
-		{
-			LogTraversalBlendOut(Montage);
-		});
-	MontageHelpers->OnMontageInterrupted.AddLambda(
-		[FinishTraversalAction](UAnimMontage* Montage)
-		{
-			FinishTraversalAction(Montage, TEXT("Interrupted"));
-		});
-	MontageHelpers->OnMontageCancelled.AddLambda(
-		[FinishTraversalAction](UAnimMontage* Montage)
-		{
-			FinishTraversalAction(Montage, TEXT("Cancelled"));
-		});
-	MontageHelpers->OnMontageFailed.AddLambda(
-		[FinishTraversalAction](UAnimMontage* Montage)
-		{
-			FinishTraversalAction(Montage, TEXT("Failed"));
-		});
-
-	AActor* OwnerActor = GetOwner();
-	if (!OwnerActor)
-	{
-		UE_LOG(LogTraversalComponent, Warning, TEXT("PerformTraversalAction: OwnerActor is null before montage play."));
-		ActiveMontageHelper = nullptr;
-		return;
-	}
-	IAbilitySystemInterface* AbilitySystemInterface = Cast<IAbilitySystemInterface>(OwnerActor);
-	if (!AbilitySystemInterface)
-	{
-		UE_LOG(LogTraversalComponent, Warning,
-		       TEXT("PerformTraversalAction: OwnerActor does not implement AbilitySystemInterface before montage play. Owner=%s"),
-		       *GetNameSafe(OwnerActor));
-		ActiveMontageHelper = nullptr;
-		return;
-	}
-
-	UAbilitySystemComponent* AbilitySystemComp = AbilitySystemInterface->GetAbilitySystemComponent();
-	if (!AbilitySystemComp)
-	{
-		UE_LOG(LogTraversalComponent, Warning,
-		       TEXT("PerformTraversalAction: AbilitySystemComp is null before montage play. Owner=%s"),
-		       *GetNameSafe(OwnerActor));
-		ActiveMontageHelper = nullptr;
-		return;
-	}
-
-	FGameplayTagContainer GameplayTagsToAdd;
-	GameplayTagsToAdd.AddTagFast(FGameplayTag::RequestGameplayTag(FName("Abilities.Traversal")));
-	AbilitySystemComp->AddLooseGameplayTags(GameplayTagsToAdd);
+	const uint32 Id = ++ActionId;
+	ActiveMontageHelper = Helper;
+	TraversalResult = Candidate;
+	ActiveAbilitySystem = ASC;
+	PreviousMode = Movement->MovementMode;
+	PreviousCustomMode = Movement->CustomMovementMode;
+	bIsDoingTraversalAction = true;
+	Helper->OnMontageCompleted.AddWeakLambda(this, [this, Id](UAnimMontage*) { FinishTraversal(Id, true); });
+	auto Abort = [this, Id](UAnimMontage*) { FinishTraversal(Id, false); };
+	Helper->OnMontageInterrupted.AddWeakLambda(this, Abort);
+	Helper->OnMontageCancelled.AddWeakLambda(this, Abort);
+	Helper->OnMontageFailed.AddWeakLambda(this, Abort);
 
 	SetWarpTargets();
-	UPrimitiveComponent* HitComponent = GetTraversalResult().HitComponent;
-	if (HitComponent && CharacterProperties.Capsule)
-	{
-		HitComponent->IgnoreComponentWhenMoving(CharacterProperties.Capsule, true);
-	}
-	SetMovementMode(EMovementMode::MOVE_Flying);
-	SetReplicationBehavior(true);
-	bIsDoingTraversalAction = true;
+	UCapsuleComponent* Capsule = CharacterProperties.Capsule;
+	bAddedIgnore = !Capsule->GetMoveIgnoreComponents().Contains(Candidate.HitComponent);
+	if (bAddedIgnore) Capsule->IgnoreComponentWhenMoving(Candidate.HitComponent, true);
+	ASC->AddLooseGameplayTag(FGameplayTag::RequestGameplayTag(TEXT("Abilities.Traversal")));
+	if (ActiveMontageHelper != Helper) return false;
+	Movement->SetMovementMode(MOVE_Flying);
+	if (ActiveMontageHelper != Helper) return false;
 
-	UE_LOG(LogTraversalComponent, Log,
-	       TEXT("PerformTraversalAction: Starting montage. Action=%s Montage=%s StartTime=%.3f PlayRate=%.3f"),
-	       *TraversalActionToString(GetTraversalResult().ActionType),
-	       *GetNameSafe(MontageToPlay),
-	       GetTraversalResult().StartTime,
-	       GetTraversalResult().PlayRate);
-	MontageHelpers->Play(GetTraversalResult().PlayRate,
-	                     NAME_None,
-	                     0.0f,
-	                     GetTraversalResult().StartTime,
-	                     true);
-	UE_LOG(LogTraversalComponent, Verbose, TEXT("PerformTraversalAction: Montage play requested: %s"),
-	       *GetNameSafe(MontageToPlay));
-	if (!MontageHelpers->IsActive())
+	// Preserve root motion. A zero translation scale cancels the montage displacement.
+	Helper->Play(Candidate.PlayRate, NAME_None, 1.f, Candidate.StartTime, true);
+	if (ActiveMontageHelper == Helper && Helper->IsActive()) return true;
+	FinishTraversal(Id, false);
+	return false;
+}
+
+void UTraversalComponent::FinishTraversal(uint32 Id, bool bCompleted)
+{
+	if (Id != ActionId || !bIsDoingTraversalAction || bFinishing) return;
+	TGuardValue<bool> Guard(bFinishing, true);
+	ActiveMontageHelper = nullptr;
+	bIsDoingTraversalAction = false;
+
+	if (auto* Warp = CharacterProperties.MotionWarping.Get(); IsValid(Warp))
 	{
-		UE_LOG(LogTraversalComponent, Warning,
-		       TEXT("PerformTraversalAction: Montage helper is not active after Play. State=%d Montage=%s"),
-		       static_cast<int32>(MontageHelpers->GetState()),
-		       *GetNameSafe(MontageToPlay));
-		if (ActiveMontageHelper == MontageHelpers)
-		{
-			ActiveMontageHelper = nullptr;
-		}
-		if (bIsDoingTraversalAction)
-		{
-			FinishTraversalAction(MontageToPlay, TEXT("NotActiveAfterPlay"));
-		}
-		return;
+		Warp->RemoveWarpTarget(TEXT("FrontLedge"));
+		Warp->RemoveWarpTarget(TEXT("BackLedge"));
+		Warp->RemoveWarpTarget(TEXT("BackFloor"));
 	}
+	if (bAddedIgnore && IsValid(CharacterProperties.Capsule) && IsValid(TraversalResult.HitComponent))
+	{
+		CharacterProperties.Capsule->IgnoreComponentWhenMoving(TraversalResult.HitComponent, false);
+	}
+	bAddedIgnore = false;
+
+	if (auto* Character = Cast<ACharacter>(GetOwner()))
+	{
+		if (auto* Movement = Character->GetCharacterMovement(); Movement && Movement->IsFlying())
+		{
+			if (bCompleted)
+				Movement->SetMovementMode(TraversalResult.ActionType == ETraversalActionType::Vault ? MOVE_Falling : MOVE_Walking);
+			else
+				Movement->SetMovementMode(PreviousMode, PreviousCustomMode);
+		}
+	}
+	if (auto* ASC = ActiveAbilitySystem.Get())
+	{
+		ASC->RemoveLooseGameplayTag(FGameplayTag::RequestGameplayTag(TEXT("Abilities.Traversal")));
+	}
+	ActiveAbilitySystem.Reset();
+	if (!bCompleted) TraversalResult = FTraversalCheckResult();
+}
+
+void UTraversalComponent::CancelTraversal()
+{
+	const uint32 Id = ActionId;
+	if (ActiveMontageHelper) ActiveMontageHelper->CancelMontage();
+	FinishTraversal(Id, false);
+}
+
+void UTraversalComponent::EndPlay(const EEndPlayReason::Type Reason)
+{
+	CancelTraversal();
+	Super::EndPlay(Reason);
 }
 
 void UTraversalComponent::ServerPerformTraversalAction_Implementation(const FTraversalCheckResult& ATraversalResult)
@@ -539,22 +415,25 @@ void UTraversalComponent::ClientPerformTraversalAction_Implementation(const FTra
 	{
 		return;
 	}
-	TraversalResult = ATraversalResult;
-	PerformTraversalAction();
+	BeginTraversal(ATraversalResult);
 }
 
 void UTraversalComponent::TryTraversalAction(FTraversalCheckInputs Inputs, TEnumAsByte<EDrawDebugTrace::Type> DebugType,
                                              bool& TraversalCheckFailed, bool& MontageSelectionFailed)
 {
+	const ETraversalAttempt Status = TryStartTraversal(Inputs, DebugType);
+	TraversalCheckFailed = Status != ETraversalAttempt::Started;
+	MontageSelectionFailed = Status == ETraversalAttempt::NoMontage || Status == ETraversalAttempt::PlaybackFailed;
+}
+
+ETraversalAttempt UTraversalComponent::TryStartTraversal(const FTraversalCheckInputs& Inputs, EDrawDebugTrace::Type DebugType)
+{
 	FTraversalCheckResult Candidate;
 	const ETraversalAttempt Status = EvaluateTraversal(Inputs, Candidate, DebugType);
-	TraversalCheckFailed = Status != ETraversalAttempt::Ready;
-	MontageSelectionFailed = Status == ETraversalAttempt::NoMontage;
-	if (TraversalCheckFailed) return;
-
-	TraversalResult = Candidate;
-	PerformTraversalAction();
-	ServerPerformTraversalAction(TraversalResult);
+	if (Status != ETraversalAttempt::Ready) return Status;
+	if (!BeginTraversal(Candidate)) return ETraversalAttempt::PlaybackFailed;
+	ServerPerformTraversalAction(Candidate);
+	return ETraversalAttempt::Started;
 }
 
 bool UTraversalComponent::RefreshCharacterProperties()
@@ -572,7 +451,7 @@ ETraversalAttempt UTraversalComponent::EvaluateTraversal(const FTraversalCheckIn
 	FTraversalCheckResult& OutResult, EDrawDebugTrace::Type DebugType)
 {
 	OutResult = FTraversalCheckResult();
-	if (bIsDoingTraversalAction) return ETraversalAttempt::Busy;
+	if (bIsDoingTraversalAction || bFinishing) return ETraversalAttempt::Busy;
 	if (!RefreshCharacterProperties()) return ETraversalAttempt::InvalidOwner;
 	AActor* Owner = GetOwner();
 	IAbilitySystemInterface* AbilitySystemInterface = Cast<IAbilitySystemInterface>(Owner);

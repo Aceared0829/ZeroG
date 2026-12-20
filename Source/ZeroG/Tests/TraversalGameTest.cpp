@@ -12,6 +12,7 @@
 #include "HAL/IConsoleManager.h"
 #include "InputKeyEventArgs.h"
 #include "UnrealClient.h"
+#include "MotionWarpingComponent.h"
 #include "MotionMatchingInCpp/CommonGameplay/Traversal/TraversalComponent.h"
 #include "ZeroG/Player/ZeroGCharacter.h"
 
@@ -101,7 +102,46 @@ static void Run(UWorld* World)
 			Failed |= *Trial.Action ? Result != ETraversalAttempt::Ready || !Montage.Contains(Trial.Action)
 				: Result != (Trial.Depth > 0 ? ETraversalAttempt::Banned : ETraversalAttempt::NoObstacle);
 		}
-		if (!ProbeOnly && (Frame == 60 || Frame == 70))
+		const bool Direct = FParse::Param(FCommandLine::Get(), TEXT("TraversalDirect"));
+		if (Direct && !ProbeOnly && Frame == 60)
+		{
+			auto* Component = Hero->FindComponentByClass<UTraversalComponent>();
+			if (!Component)
+			{
+				Failed = true;
+				return true;
+			}
+			const auto Inputs = Component->BuildTraversalCheckInputs();
+			if (Index == 1)
+			{
+				auto* Warp = Hero->FindComponentByClass<UMotionWarpingComponent>();
+				auto* Capsule = Hero->GetCapsuleComponent();
+				const auto Clean = [&]()
+				{
+					return !Component->bIsDoingTraversalAction && !Movement->IsFlying() &&
+						!Hero->GetAbilitySystemComponent()->HasMatchingGameplayTag(Tag) &&
+						Warp && !Warp->FindWarpTarget(TEXT("FrontLedge")) && !Warp->FindWarpTarget(TEXT("BackFloor")) &&
+						!Warp->FindWarpTarget(TEXT("BackLedge"));
+				};
+				Failed |= Component->TryStartTraversal(Inputs) != ETraversalAttempt::Started;
+				auto* Hit = Component->TraversalResult.HitComponent.Get();
+				Failed |= !Hit || !Capsule->GetMoveIgnoreComponents().Contains(Hit);
+				Failed |= Component->TryStartTraversal(Inputs) != ETraversalAttempt::Busy;
+				Component->CancelTraversal();
+				Failed |= !Clean() || Capsule->GetMoveIgnoreComponents().Contains(Hit);
+				if (Hit)
+				{
+					Capsule->IgnoreComponentWhenMoving(Hit, true);
+					Failed |= Component->TryStartTraversal(Inputs) != ETraversalAttempt::Started;
+					Hero->GetMesh()->GetAnimInstance()->Montage_Stop(0.f);
+					Failed |= !Clean() || !Capsule->GetMoveIgnoreComponents().Contains(Hit);
+					Capsule->IgnoreComponentWhenMoving(Hit, false);
+				}
+				UE_LOG(LogTemp, Display, TEXT("TRTEST cancel/interrupt/restart failed=%d"), Failed);
+			}
+			if (Component->TryStartTraversal(Inputs) != ETraversalAttempt::Started) Hero->Jump();
+		}
+		if (!Direct && !ProbeOnly && (Frame == 60 || Frame == 70))
 		{
 			PC->InputKey(FInputKeyEventArgs(Game->GetGameViewport()->Viewport, FInputDeviceId::CreateFromInternalId(0),
 				EKeys::SpaceBar, Frame == 60 ? IE_Pressed : IE_Released, Frame == 60 ? 1.f : 0.f, false, FPlatformTime::Cycles64()));
