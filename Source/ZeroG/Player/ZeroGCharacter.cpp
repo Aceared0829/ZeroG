@@ -70,6 +70,7 @@ AZeroGCharacter::AZeroGCharacter()
 void AZeroGCharacter::PostInitializeComponents() 
 {
 	Super::PostInitializeComponents();
+	if (auto* Traversal = FindComponentByClass<UTraversalComponent>()) Traversal->SetIsReplicated(true);
 	
 	if (WeaponComp)
 	{ 

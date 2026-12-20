@@ -47,12 +47,6 @@ public:
 	UFUNCTION(BlueprintCallable, Category="默认")
 	void PerformTraversalAction();
 	
-	UFUNCTION(BlueprintCallable,Server, Reliable, Category="默认")
-	void ServerPerformTraversalAction(const FTraversalCheckResult& ATraversalResult);
-	
-	UFUNCTION(BlueprintCallable, NetMulticast, Reliable, Category="默认")
-	void ClientPerformTraversalAction(const FTraversalCheckResult& ATraversalResult);
-	
 	UFUNCTION(BlueprintCallable, Category="默认")
 	void TryTraversalAction(FTraversalCheckInputs Inputs, TEnumAsByte<EDrawDebugTrace::Type> DebugType,
 	                        bool& TraversalCheckFailed, bool& MontageSelectionFailed);
@@ -91,6 +85,16 @@ public:
 	void CancelTraversal();
 
 private:
+	UFUNCTION(Server, Reliable)
+	void ServerRequestTraversal(uint32 RequestId, ETraversalActionType PredictedAction, FVector_NetQuantize FrontLedge);
+
+	UFUNCTION(NetMulticast, Reliable)
+	void MulticastTraversal(uint32 RequestId, const FTraversalCheckResult& Result);
+
+	UFUNCTION(Client, Reliable)
+	void ClientRejectTraversal(uint32 RequestId);
+
+	uint32 PendingPrediction = 0;
 	bool BeginTraversal(const FTraversalCheckResult& Candidate);
 	void FinishTraversal(uint32 Id, bool bCompleted);
 	uint32 ActionId = 0;

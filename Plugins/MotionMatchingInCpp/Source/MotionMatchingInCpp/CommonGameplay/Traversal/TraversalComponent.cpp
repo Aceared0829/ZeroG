@@ -258,6 +258,7 @@ UObject* ResolveChooserObjectContext(UClass* ExpectedClass, UAnimInstance* AnimI
 UTraversalComponent::UTraversalComponent()
 {
 	PrimaryComponentTick.bCanEverTick = false;
+	SetIsReplicatedByDefault(true);
 
 	MinLedgeWidth = 30.0f;
 	bPersistentShowTrace = false;
@@ -396,26 +397,46 @@ void UTraversalComponent::EndPlay(const EEndPlayReason::Type Reason)
 	Super::EndPlay(Reason);
 }
 
-void UTraversalComponent::ServerPerformTraversalAction_Implementation(const FTraversalCheckResult& ATraversalResult)
+void UTraversalComponent::ServerRequestTraversal_Implementation(uint32 RequestId,
+	ETraversalActionType PredictedAction, FVector_NetQuantize FrontLedge)
 {
-	ACharacter* Character = Cast<ACharacter>(GetOwner());
-	if (!Character)
+	// Only the server supplies the montage, timing, hit component and warp targets.
+	FTraversalCheckResult Candidate;
+	if (!RequestId || EvaluateTraversal(BuildTraversalCheckInputs(), Candidate) != ETraversalAttempt::Ready ||
+		Candidate.ActionType != PredictedAction || !Candidate.FrontLedgeLocation.Equals(FrontLedge, 30.) ||
+		!BeginTraversal(Candidate))
 	{
+		ClientRejectTraversal(RequestId);
 		return;
 	}
-	if (Character->HasAuthority())
-	{
-		ClientPerformTraversalAction(ATraversalResult);
-	}
+	MulticastTraversal(RequestId, Candidate);
 }
 
-void UTraversalComponent::ClientPerformTraversalAction_Implementation(const FTraversalCheckResult& ATraversalResult)
+void UTraversalComponent::ClientRejectTraversal_Implementation(uint32 RequestId)
 {
-	if (bIsDoingTraversalAction && TraversalResult.ChosenMontage == ATraversalResult.ChosenMontage)
+	if (PendingPrediction != RequestId) return;
+	PendingPrediction = 0;
+	if (ActionId == RequestId) CancelTraversal();
+}
+
+void UTraversalComponent::MulticastTraversal_Implementation(uint32 RequestId, const FTraversalCheckResult& Result)
+{
+	if (GetOwner()->HasAuthority()) return;
+	if (RequestId && GetOwner()->GetLocalRole() == ROLE_AutonomousProxy)
 	{
-		return;
+		if (PendingPrediction != RequestId) return;
+		PendingPrediction = 0;
+		if (!bIsDoingTraversalAction || ActionId != RequestId) return;
+		if (TraversalResult.ChosenMontage == Result.ChosenMontage &&
+			TraversalResult.HitComponent == Result.HitComponent)
+		{
+			TraversalResult = Result;
+			SetWarpTargets();
+			return;
+		}
 	}
-	BeginTraversal(ATraversalResult);
+	if (bIsDoingTraversalAction) CancelTraversal();
+	BeginTraversal(Result);
 }
 
 void UTraversalComponent::TryTraversalAction(FTraversalCheckInputs Inputs, TEnumAsByte<EDrawDebugTrace::Type> DebugType,
@@ -429,10 +450,22 @@ void UTraversalComponent::TryTraversalAction(FTraversalCheckInputs Inputs, TEnum
 ETraversalAttempt UTraversalComponent::TryStartTraversal(const FTraversalCheckInputs& Inputs, EDrawDebugTrace::Type DebugType)
 {
 	FTraversalCheckResult Candidate;
+	if (GetOwner()->GetLocalRole() == ROLE_SimulatedProxy) return ETraversalAttempt::Blocked;
 	const ETraversalAttempt Status = EvaluateTraversal(Inputs, Candidate, DebugType);
 	if (Status != ETraversalAttempt::Ready) return Status;
 	if (!BeginTraversal(Candidate)) return ETraversalAttempt::PlaybackFailed;
-	ServerPerformTraversalAction(Candidate);
+	if (GetNetMode() != NM_Standalone)
+	{
+		if (GetOwner()->HasAuthority())
+		{
+			MulticastTraversal(0, Candidate);
+		}
+		else
+		{
+			PendingPrediction = ActionId;
+			ServerRequestTraversal(ActionId, Candidate.ActionType, Candidate.FrontLedgeLocation);
+		}
+	}
 	return ETraversalAttempt::Started;
 }
 
