@@ -178,7 +178,16 @@ bool FTraversalChosenActionTagTest::RunTest(const FString& Parameters)
 	Obstacle->ComponentTags.Reset();
 	TestTrue(TEXT("Banned"), Traversal->EvaluateTraversal(Inputs, Candidate) == ETraversalAttempt::Banned);
 	Obstacle->GetOwner()->Tags.Reset();
-	Traversal->TraversalMontagesChooser = Chooser;
+	// Force a ledge-width failure using the same obstacle, then restore the valid fixture.
+	Traversal->MinLedgeWidth = 500;
+	AddExpectedMessagePlain(TEXT("Width check failed"), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 0);
+	TestTrue(TEXT("Insufficient width"), Traversal->EvaluateTraversal(Inputs, Candidate) == ETraversalAttempt::InvalidLedge);
+	Traversal->MinLedgeWidth = 30;
+	auto* Ceiling = SpawnBox(FVector(25, 0, 225), FVector(.8, 2, .1));
+	if (!TestNotNull(TEXT("Ceiling fixture"), Ceiling)) return false;
+	TestTrue(TEXT("Headroom blocked"), Traversal->EvaluateTraversal(Inputs, Candidate) == ETraversalAttempt::NoClearance);
+	Ceiling->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	TestTrue(TEXT("Clearance restored"), Traversal->EvaluateTraversal(Inputs, Candidate) == ETraversalAttempt::Ready);
 	TestTrue(TEXT("Missing ASC cannot start"), Traversal->TryStartTraversal(Inputs) == ETraversalAttempt::PlaybackFailed);
 	TestNull(TEXT("Failed playback was not published"), Traversal->TraversalResult.ChosenMontage.Get());
 	Traversal->TraversalMontagesChooser = nullptr;
