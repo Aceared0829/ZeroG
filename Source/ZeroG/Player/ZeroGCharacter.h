@@ -24,12 +24,14 @@ class UAttackBoxComponent;
 class UMotionWarpingComponent;
 class UWeaponComponent;
 class UComboComponent;
+class UInputAction;
 class UAttributeSet_PlayerState;
 class UAbilitySystemComponent;
 class UGameplayAbility;
 class UGameplayEffect;
 class UHitDetectionComponent;
 class USoundCue;
+struct FStreamableHandle;
 struct FGameplayAbilityTargetDataHandle;
 
 UCLASS()
@@ -109,7 +111,7 @@ public:
 	 * EndAbility 时会调用 ClearCurrentAttackContext 清空。
 	 */
 	void SetCurrentAttackContext(FGameplayAbilitySpecHandle InSpecHandle, FPredictionKey InPredictionKey);
-	void ClearCurrentAttackContext();
+	void ClearCurrentAttackContext(FGameplayAbilitySpecHandle Handle, const FPredictionKey& PredictionKey);
 
 	/**
 	 * 主控客户端命中后调用，把 FHitResult 打包成 TargetData 通过 GAS 管道发给服务器。
@@ -130,6 +132,11 @@ public:
 	UPROPERTY(EditDefaultsOnly,BlueprintReadWrite, Category="Abilities|Combo|MotionWarping")
 	TObjectPtr<UAttackBoxComponent> AttackMotionWarpingBoxComp;
 private:
+	UFUNCTION()
+	void HandleWeaponChanged();
+
+	TSharedPtr<FStreamableHandle> HitSoundPreloadHandle;
+
 	UPROPERTY(EditAnywhere,BlueprintReadWrite,Category="Abilities|Attribute", meta=(AllowPrivateAccess=true))
 	TObjectPtr<UDataAsset_AttributeSet_PlayerState> DefaultAttributeSetDataAsset;
 	
@@ -178,6 +185,10 @@ public:
 	
 	
 private:
+	UPROPERTY(EditDefaultsOnly, Category = "Input|Combat")
+	TObjectPtr<UInputAction> SwitchWeaponAttackAction;
+
+	void RequestSwitchWeaponAttack();
 	void InitAbilityActorInformation();
 
 	virtual void PossessedBy(AController* NewController) override;

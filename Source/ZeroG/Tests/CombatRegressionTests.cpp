@@ -7,6 +7,7 @@
 #include "Misc/AutomationTest.h"
 #include "AbilitySystemComponent.h"
 #include "Engine/World.h"
+#include "ZeroG/Gameplay/AnimNotify/AnimNotifyState_WeaponDoTrace.h"
 #include "GameplayEffect.h"
 #include "UObject/Script.h"
 #include "ZeroG/Gameplay/AttributeSets/AttributeSet_PlayerState.h"
@@ -69,12 +70,49 @@ namespace
 	}
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FZeroGWeaponTraceWindowTest, "ZeroG.Regression.WeaponTraceWindowIsolation",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FZeroGWeaponTraceWindowTest::RunTest(const FString& Parameters)
+{
+	FScopedCombatTestWorld TestWorld;
+	AZeroGCharacter* First = TestWorld.Spawn<AZeroGCharacter>();
+	AZeroGCharacter* Second = TestWorld.Spawn<AZeroGCharacter>();
+	if (!TestNotNull(TEXT("第一个角色"), First) || !TestNotNull(TEXT("第二个角色"), Second))
+	{
+		return false;
+	}
+	for (AZeroGCharacter* Character : { First, Second })
+	{
+		AWeapon* Weapon = TestWorld.Spawn<AWeapon>();
+		if (!TestNotNull(TEXT("测试武器"), Weapon)) return false;
+		Weapon->bIsWeaponSwingEffectActive = false;
+		Character->WeaponComp->CurrentWeapon = Weapon;
+	}
+
+	// 两个角色交错执行同一个通知。第一个结束时不能误关第二个角色的检测窗口。
+	// 临时测试世界未调用 BeginPlay，显式允许通知通过 ProcessEvent 调用角色接口。
+	FEditorScriptExecutionGuard ScriptExecutionGuard;
+	auto* Notify = NewObject<UAnimNotifyState_WeaponDoTrace>();
+	const FAnimNotifyEventReference Event;
+	Notify->NotifyBegin(First->GetMesh(), nullptr, 1.f, Event);
+	Notify->NotifyBegin(Second->GetMesh(), nullptr, 1.f, Event);
+	First->WeaponComp->ActorsBeHit.Add(Second);
+	Second->WeaponComp->ActorsBeHit.Add(First);
+	Notify->NotifyEnd(First->GetMesh(), nullptr, Event);
+	TestFalse(TEXT("第一个窗口结束后停用 Tick"), First->WeaponComp->IsComponentTickEnabled());
+	TestTrue(TEXT("第一个窗口清空命中记录"), First->WeaponComp->ActorsBeHit.IsEmpty());
+	TestTrue(TEXT("第二个窗口仍在检测"), Second->WeaponComp->IsComponentTickEnabled());
+	TestTrue(TEXT("第二个角色保留自己的去重记录"), Second->WeaponComp->ActorsBeHit.Contains(First));
+	Notify->NotifyEnd(Second->GetMesh(), nullptr, Event);
+	TestFalse(TEXT("第二个窗口结束后停用 Tick"), Second->WeaponComp->IsComponentTickEnabled());
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FZeroGWeaponAttackContributionTest, "ZeroG.Regression.WeaponAttackContribution", EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 
 bool FZeroGWeaponAttackContributionTest::RunTest(const FString& Parameters)
 {
-	// 已知基线资产缺失与本回归无关，只接受这个确切的角色 CDO 加载错误。
-	AddExpectedMessagePlain(TEXT("CDO Constructor (ZeroGCharacter): Failed to find /Script/Engine.AnimBlueprint'/MotionMatchingInCpp/Blueprints/SandboxCharacter_CMC_ABP.SandboxCharacter_CMC_ABP'"), ELogVerbosity::Error, EAutomationExpectedMessageFlags::Contains, 0);
 	FScopedCombatTestWorld TestWorld;
 	AZeroGCharacter* Character = TestWorld.Spawn<AZeroGCharacter>();
 	AZeroGPlayerState* PlayerState = TestWorld.Spawn<AZeroGPlayerState>();
@@ -206,7 +244,6 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FZeroGKongFuResetEffectTest, "ZeroG.Regression.
 
 bool FZeroGKongFuResetEffectTest::RunTest(const FString& Parameters)
 {
-	AddExpectedMessagePlain(TEXT("CDO Constructor (ZeroGCharacter): Failed to find /Script/Engine.AnimBlueprint'/MotionMatchingInCpp/Blueprints/SandboxCharacter_CMC_ABP.SandboxCharacter_CMC_ABP'"), ELogVerbosity::Error, EAutomationExpectedMessageFlags::Contains, 0);
 	FScopedCombatTestWorld TestWorld;
 	AZeroGCharacter* Character = TestWorld.Spawn<AZeroGCharacter>();
 	AZeroGPlayerState* PlayerState = TestWorld.Spawn<AZeroGPlayerState>();

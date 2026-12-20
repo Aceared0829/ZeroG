@@ -28,6 +28,9 @@ class UGameplayAbility;
 class AZeroGCharacter;
 
 class AWeapon;
+class UNiagaraComponent;
+class UNiagaraSystem;
+struct FStreamableHandle;
 
 UCLASS(ClassGroup=(Custom), meta=(BlueprintSpawnableComponent))
 class ZEROG_API UWeaponComponent : public UActorComponent
@@ -137,6 +140,19 @@ public:
 	
 	UFUNCTION(BlueprintCallable, Category = "WeaponEquipment")
 	void UnequipCurrentWeapon();
+
+	/** 动画通知和易武技共享的装备提交入口。 */
+	bool CommitWeaponChange(AWeapon* Target);
+
+	UFUNCTION(BlueprintSetter)
+	void SetWeaponTraceActive(bool bActive);
+
+	/** Starts a trace window with the optional effects authored on its montage notify. */
+	void BeginWeaponTrace(UNiagaraSystem* SwingEffect, UNiagaraSystem* ImpactEffect, float ImpactScale);
+
+
+	UFUNCTION(BlueprintCallable, Category = "WeaponTrace|Effects")
+	void PlayTraceHitEffect(const FHitResult& HitResult);
 	
 	
 	UFUNCTION(BlueprintCallable, Category = "WeaponTrace")
@@ -147,17 +163,6 @@ private:
 	
 	UFUNCTION()
 	void DoWeaponTrace();
-	void DoWeaponTraceSweep(const FVector& Start, const FVector& End);
-	void DoWeaponTraceBase(const FVector& Start, const FVector& End);
-	
-	void DoSingleLineWeaponTrace(const FVector& Start, const FVector& End);
-	void DoMultiLineWeaponTrace(const FVector& Start, const FVector& End);
-	void DoSingleBoxWeaponTrace(const FVector& Start, const FVector& End,const FVector& HalfSize);
-	void DoMultiBoxWeaponTrace(const FVector& Start, const FVector& End,const FVector& HalfSize);
-	void DoSingleSphereWeaponTrace(const FVector& Start, const FVector& End,const float& Radius);
-	void DoMultiSphereWeaponTrace(const FVector& Start, const FVector& End,const float& Radius);
-	void DoSingleCapsuleWeaponTrace(const FVector& Start, const FVector& End,const float& Radius,const float& HalfHeight);
-	void DoMultiCapsuleWeaponTrace(const FVector& Start, const FVector& End,const float& Radius,const float& HalfHeight);
 
 public:
 	/*
@@ -170,15 +175,27 @@ public:
 	TSet<AActor*> ActorsBeHit;
 	
 private:
-	TMap<FName, FVector> SocketLocations;
-	TMap<FName, FVector> SocketLocations_LastFrame;
-	void InitializeSocketLocations();
-	
-	void UpdateWeaponSocketLocation(TMap<FName, FVector>& SocketLocationMap);
+	// 按插槽顺序保留上一帧位置，攻击窗口内复用查询缓冲。
+	TArray<FVector> PreviousSocketLocations;
+	TArray<FHitResult> TraceHits;
+	bool bTracing = false;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UNiagaraComponent> ActiveSwingEffect;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UNiagaraSystem> ActiveImpactEffect;
+
+	float ActiveImpactScale = 1.f;
+	void UpdateWeaponTraceState(bool bActive);
+
+	UFUNCTION(NetMulticast, Unreliable)
+	void MulticastPlayTraceImpact(UNiagaraSystem* Effect, FVector_NetQuantize Location, FVector_NetQuantizeNormal Direction, float Scale);
+
 
 public:
 	
-	UPROPERTY(VisibleAnywhere,BlueprintReadWrite,Category="WeaponTrace")
+	UPROPERTY(VisibleAnywhere, BlueprintSetter=SetWeaponTraceActive, Category="WeaponTrace")
 	bool bIsDoingWeaponTrace = false;
 	
 	void UpdateAllSocketLocations();
@@ -195,11 +212,9 @@ public:
 
 private:
 	void PreLoadWeaponsAsync();
-	bool bWeaponsReady = false;
-
-	/** 提前授予装备/卸下武器 Ability，避免每次 Equip/Unequip 时重复 FindAbilitySpecFromClass */
-	void PreGrantWeaponAbilities();
-
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+	// 持有加载句柄，避免切换武器或 GC 后动画蓝图只能读到空的软引用。
+	TSharedPtr<FStreamableHandle> WeaponPreloadHandle;
 	/** 确保武器能力已预授予（懒初始化，首次 Equip/Unequip 时触发） */
 	void EnsureAbilitiesPreGranted();
 	bool bWeaponAbilitiesPreGranted = false;

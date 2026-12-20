@@ -11,10 +11,15 @@
 #include "Net/UnrealNetwork.h"
 #include "Kismet/GameplayStatics.h"
 #include "Sound/SoundCue.h"
+#include "Engine/AssetManager.h"
+#include "Engine/StreamableManager.h"
 #include "ProfilingDebugging/StallDetector.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
 
 #include "AbilitySystemComponent.h"
+#include "EnhancedInputComponent.h"
+#include "InputAction.h"
+#include "ZeroG/Gameplay/Abilities/GameplayAbility_SwitchWeaponAttack.h"
 #include "Abilities/GameplayAbilityTargetTypes.h"
 #include "GameplayPrediction.h"
 
@@ -60,9 +65,7 @@ void AZeroGCharacter::PostInitializeComponents()
 	
 	if (WeaponComp)
 	{ 
-		WeaponComp->SetIsReplicated(true);
-		WeaponComp->SetAutoActivate(true);
-		WeaponComp->OnUpdateWeapon.AddDynamic(this, &AZeroGCharacter::OnUpdateWeapon);
+		WeaponComp->OnUpdateWeapon.AddDynamic(this, &AZeroGCharacter::HandleWeaponChanged);
 		// ★ 合并回调：一次广播完成卡刀 + 音效 + 伤害
 		WeaponComp->OnTraceHit.AddDynamic(this, &AZeroGCharacter::HandleTraceHitCombined);
 	}
@@ -77,10 +80,26 @@ void AZeroGCharacter::PostInitializeComponents()
 void AZeroGCharacter::BeginPlay()
 {
 	Super::BeginPlay();
+	if (GetNetMode() != NM_DedicatedServer)
+	{
+		TArray<FSoftObjectPath> Sounds;
+		for (const auto& Pair : HitSoundMap)
+		{
+			if (!Pair.Value.IsNull())
+			{
+				Sounds.AddUnique(Pair.Value.ToSoftObjectPath());
+			}
+		}
+		if (!Sounds.IsEmpty())
+		{
+			HitSoundPreloadHandle = UAssetManager::GetStreamableManager().RequestAsyncLoad(MoveTemp(Sounds));
+		}
+	}
 }
 
 void AZeroGCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	HitSoundPreloadHandle.Reset();
 	RemoveWeaponAttackContribution();
 	Super::EndPlay(EndPlayReason);
 }
@@ -95,6 +114,18 @@ void AZeroGCharacter::Tick(float DeltaTime)
 void AZeroGCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
 {
 	Super::SetupPlayerInputComponent(PlayerInputComponent);
+	if (UEnhancedInputComponent* Input = Cast<UEnhancedInputComponent>(PlayerInputComponent); Input && SwitchWeaponAttackAction)
+	{
+		Input->BindAction(SwitchWeaponAttackAction, ETriggerEvent::Started, this, &AZeroGCharacter::RequestSwitchWeaponAttack);
+	}
+}
+
+void AZeroGCharacter::RequestSwitchWeaponAttack()
+{
+	if (UAbilitySystemComponent* ASC = GetAbilitySystemComponent())
+	{
+		ASC->TryActivateAbilityByClass(UGameplayAbility_SwitchWeaponAttack::StaticClass());
+	}
 }
 
 void AZeroGCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -155,8 +186,12 @@ void AZeroGCharacter::InitAbilityActorInformation()
 	}
 	ASC->InitAbilityActorInfo(PS, this);
 	K2_OnAfterInitAbilityActorInfo();
+	if (HasAuthority() && SwitchWeaponAttackAction && !ASC->FindAbilitySpecFromClass(UGameplayAbility_SwitchWeaponAttack::StaticClass()))
+	{
+		ASC->GiveAbility(FGameplayAbilitySpec(UGameplayAbility_SwitchWeaponAttack::StaticClass(), 1));
+	}
 	OnAfterInitAbilityActorInfo();
-	UE_LOG(LogTemp, Warning, TEXT("After InitAbilityActorInfo"));
+	UE_LOG(LogTemp, Verbose, TEXT("After InitAbilityActorInfo"));
 }
 
 void AZeroGCharacter::OnAfterInitAbilityActorInfo()
@@ -427,8 +462,14 @@ void AZeroGCharacter::SetCurrentAttackContext(FGameplayAbilitySpecHandle InSpecH
 	CurrentAttackPredictionKey = InPredictionKey;
 }
 
-void AZeroGCharacter::ClearCurrentAttackContext()
+void AZeroGCharacter::ClearCurrentAttackContext(FGameplayAbilitySpecHandle Handle, const FPredictionKey& PredictionKey)
 {
+	// A previous montage can finish blending out after its successor has started.
+	if (CurrentAttackSpecHandle != Handle || CurrentAttackPredictionKey != PredictionKey)
+	{
+		return;
+	}
+
 	CurrentAttackSpecHandle = FGameplayAbilitySpecHandle();
 	CurrentAttackPredictionKey = FPredictionKey();
 }
@@ -550,6 +591,18 @@ bool AZeroGCharacter::ValidateReceivedHit(const FHitResult& HitResult) const
 	// （服务器本地检测命中的 ActorBeDamaged 不走 ReportHitToServer，所以此处不应再限频）
 
 	return true;
+}
+
+void AZeroGCharacter::HandleWeaponChanged()
+{
+	if (ComboComp)
+	{
+		const AWeapon* Weapon = WeaponComp->CurrentWeapon;
+		ComboComp->ResetKongFuAttackCount();
+		ComboComp->UpdateAttackMontage(Weapon ? Weapon->KongFuData.KongFuTypeTag : ComboComp->UnharmedKongFuTag);
+		ComboComp->ResetComboState();
+	}
+	OnUpdateWeapon();
 }
 
 void AZeroGCharacter::OnUpdateWeapon()

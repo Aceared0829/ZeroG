@@ -24,9 +24,24 @@
 #include "ZeroG/Gameplay/Interface/AttackSystemInterface.h"
 #include "ZeroG/Player/ZeroGCharacter.h"
 
-// ═══════════════════════════════════════════════════════════
-// CanActivateAbility — 状态 / 窗口 / CD 检查
-// ═══════════════════════════════════════════════════════════
+UGameplayAbility_SwitchWeaponAttack::UGameplayAbility_SwitchWeaponAttack()
+{
+	ActivationOwnedTags.AddTag(FGameplayTag::RequestGameplayTag(TEXT("Combo.Attack.SwitchWeaponAttack")));
+}
+
+namespace
+{
+	AWeapon* GetSwitchTarget(AActor* Avatar)
+	{
+		if (!Avatar || !Avatar->Implements<UAttackSystemInterface>()) return nullptr;
+		const UWeaponComponent* Weapons = IAttackSystemInterface::Execute_GetWeaponComponent(Avatar);
+		if (!Weapons || Weapons->WillToEquipWeapon || !Weapons->GetAttachWeaponMeshComp()) return nullptr;
+		AWeapon* First = Weapons->FirstWeapon;
+		AWeapon* Second = Weapons->SecondWeapon;
+		if (Weapons->CurrentWeapon) return Weapons->CurrentWeapon == First ? Second : First;
+		return Weapons->LastEquippedWeapon == First && Second ? Second : (First ? First : Second);
+	}
+}
 
 bool UGameplayAbility_SwitchWeaponAttack::CanActivateAbility(const FGameplayAbilitySpecHandle Handle,
 	const FGameplayAbilityActorInfo* ActorInfo, const FGameplayTagContainer* SourceTags,
@@ -46,90 +61,27 @@ bool UGameplayAbility_SwitchWeaponAttack::CanActivateAbility(const FGameplayAbil
 	AActor* Avatar = ActorInfo->AvatarActor.Get();
 	UAbilitySystemComponent* ASC = ActorInfo->AbilitySystemComponent.Get();
 
-	const bool bIsDodging       = ASC->HasAnyMatchingGameplayTags(FComboGameplayTag::TAGS_DodgeTags);
-	const bool bIsLightAttack   = ASC->HasMatchingGameplayTag(FComboGameplayTag::TAG_LightAttackTag);
-	const bool bIsSpecialAttack = ASC->HasMatchingGameplayTag(FComboGameplayTag::TAG_SpecialAttackTag);
-	const bool bIsHeavyAttack   = ASC->HasMatchingGameplayTag(FComboGameplayTag::TAG_HeavyAttackEndTag);
-	const bool bIsSkillAttack   = ASC->HasAnyMatchingGameplayTags(FComboGameplayTag::TAGS_SkillAttackTags);
-	const bool bIsSwitchWindow  = ASC->HasMatchingGameplayTag(FComboGameplayTag::TAG_SwitchWeaponAttackWindow);
+	const AWeapon* Target = GetSwitchTarget(Avatar);
+	if (!IsValid(Target)) return false;
+	const UComboComponent* Combo = IAttackSystemInterface::Execute_GetComboComponent(Avatar);
+	const UGameplayMontage* Action = Combo ? Combo->FindSwitchAttack(Target->KongFuData.KongFuTypeTag) : nullptr;
+	if (!Action || Action->MontagePlayData.MontageToPlay.IsNull()) return false;
 
-	// 1. 空闲状态 → 直接放
-	if (!bIsDodging && !bIsLightAttack && !bIsSpecialAttack && !bIsHeavyAttack && !bIsSkillAttack)
-	{
-		return true;
-	}
-
-	// 2. 闪避中 → 需要易武窗口
-	if (bIsDodging && bIsSwitchWindow)
-	{
-		return true;
-	}
-
-	// 3. 轻击/切手击 → 可以直接打断
-	if (bIsLightAttack || bIsSpecialAttack)
-	{
-		return true;
-	}
-
-	// 4. 重击/技能击 → 需要易武窗口
-	if ((bIsHeavyAttack || bIsSkillAttack) && bIsSwitchWindow)
-	{
-		return true;
-	}
-
-	return false;
+	const bool bNeedsWindow = ASC->HasAnyMatchingGameplayTags(FComboGameplayTag::TAGS_DodgeTags) ||
+		ASC->HasMatchingGameplayTag(FComboGameplayTag::TAG_HeavyAttackTag) ||
+		ASC->HasAnyMatchingGameplayTags(FComboGameplayTag::TAGS_SkillAttackTags);
+	return !bNeedsWindow || ASC->HasMatchingGameplayTag(FComboGameplayTag::TAG_SwitchWeaponAttackWindow);
 }
-
-// ═══════════════════════════════════════════════════════════
-// ActivateAbility — 消耗资源 → 瞬移切换 → 选蒙太奇 → 播放
-// ═══════════════════════════════════════════════════════════
-
-void UGameplayAbility_SwitchWeaponAttack::ActivateAbility(
-	const FGameplayAbilitySpecHandle Handle,
-	const FGameplayAbilityActorInfo* ActorInfo,
-	const FGameplayAbilityActivationInfo ActivationInfo,
-	const FGameplayEventData* TriggerEventData)
-{
-	if (!CommitAbility(Handle, ActorInfo, ActivationInfo))
-	{
-		UE_LOG(LogZeroGCombo, Warning, TEXT("[SwitchWeapon] CommitAbility FAILED"));
-		EndAbility(Handle, ActorInfo, ActivationInfo, true, false);
-		return;
-	}
-
-	if (!DoWeaponSwap())
-	{
-		UE_LOG(LogZeroGCombo, Warning, TEXT("[SwitchWeapon] DoWeaponSwap FAILED — no valid target"));
-		EndAbility(Handle, ActorInfo, ActivationInfo, true, false);
-		return;
-	}
-
-	// ★ 直接复用 DoWeaponSwap 中已缓存的 ComboComponent，不再重复 Cast
-	if (ComboComponent.IsValid())
-	{
-		GameplayMontage = ComboComponent->SwitchWeaponAttackMontageCurrentToPlay;
-	}
-
-	if (!GameplayMontage)
-	{
-		UE_LOG(LogZeroGCombo, Warning, TEXT("[SwitchWeapon] no SwitchWeaponAttack montage — weapon swapped but no anim"));
-		EndAbility(Handle, ActorInfo, ActivationInfo, true, false);
-		return;
-	}
-
-	UE_LOG(LogZeroGCombo, Log, TEXT("[SwitchWeapon] weapon swapped, montage=%s"), *GameplayMontage->GetName());
-
-	// 父类接管播放链：LoadSynchronous 兜底 → PlayMontageAndWait → MotionWarp → OnMontageStarted
-	Super::ActivateAbility(Handle, ActorInfo, ActivationInfo, TriggerEventData);
-}
-
-// ═══════════════════════════════════════════════════════════
-// SelectMontageToPlay — 角色朝向处理
-// ═══════════════════════════════════════════════════════════
 
 void UGameplayAbility_SwitchWeaponAttack::SelectMontageToPlay_Implementation()
 {
 	Super::SelectMontageToPlay_Implementation();
+	PendingWeapon = GetSwitchTarget(GetAvatarActorFromActorInfo());
+	GameplayMontage = nullptr;
+	if (!PendingWeapon.IsValid()) return;
+	ComboComponent = IAttackSystemInterface::Execute_GetComboComponent(GetAvatarActorFromActorInfo());
+	if (!ComboComponent.IsValid()) return;
+	GameplayMontage = ComboComponent->FindSwitchAttack(PendingWeapon->KongFuData.KongFuTypeTag);
 
 	AActor* AvatarActor = GetAvatarActorFromActorInfo();
 	if (!AvatarActor)
@@ -173,6 +125,16 @@ void UGameplayAbility_SwitchWeaponAttack::SelectMontageToPlay_Implementation()
 
 void UGameplayAbility_SwitchWeaponAttack::OnMontageStarted_Implementation()
 {
+	// 基类负责唯一一次 CommitAbility，播放成功后再提交装备变化。
+	AActor* OwnerAvatar = GetAvatarActorFromActorInfo();
+	UWeaponComponent* Weapons = OwnerAvatar && OwnerAvatar->Implements<UAttackSystemInterface>()
+		? IAttackSystemInterface::Execute_GetWeaponComponent(OwnerAvatar) : nullptr;
+	if (!Weapons || !PendingWeapon.IsValid() || !Weapons->CommitWeaponChange(PendingWeapon.Get()))
+	{
+		EndAbility(CurrentSpecHandle, CurrentActorInfo, CurrentActivationInfo, true, true);
+		return;
+	}
+	PendingWeapon.Reset();
 	Super::OnMontageStarted_Implementation();
 
 	AActor* AvatarActor = GetAvatarActorFromActorInfo();
@@ -226,91 +188,4 @@ void UGameplayAbility_SwitchWeaponAttack::OnMontageCancelled_Implementation()
 void UGameplayAbility_SwitchWeaponAttack::OnMontageInterrupted_Implementation()
 {
 	Super::OnMontageInterrupted_Implementation();
-}
-
-// ═══════════════════════════════════════════════════════════
-// DoWeaponSwap — 瞬移切换武器
-// ═══════════════════════════════════════════════════════════
-
-bool UGameplayAbility_SwitchWeaponAttack::DoWeaponSwap()
-{
-	AActor* Avatar = CurrentActorInfo->AvatarActor.Get();
-	if (!Avatar) return false;
-
-	IAttackSystemInterface* AttackInterface = Cast<IAttackSystemInterface>(Avatar);
-	if (!AttackInterface) return false;
-
-	UWeaponComponent* WeaponComp = AttackInterface->GetWeaponComponent_Implementation();
-	if (!WeaponComp) return false;
-
-	// 缓存 ComboComponent
-	if (!ComboComponent.IsValid())
-	{
-		ComboComponent = AttackInterface->GetComboComponent_Implementation();
-	}
-
-	AWeapon* Current = WeaponComp->CurrentWeapon.Get();
-	AWeapon* First   = WeaponComp->FirstWeapon.Get();
-	AWeapon* Second  = WeaponComp->SecondWeapon.Get();
-
-	// ═══ 决策 ═══
-	AWeapon* Target = nullptr;
-	if (Current)
-	{
-		Target = (Current == First) ? Second : First;
-	}
-	else
-	{
-		AWeapon* Last = WeaponComp->LastEquippedWeapon.Get();
-		if (Last == First)
-			Target = Second ? Second : First;
-		else if (Last == Second)
-			Target = First ? First : Second;
-		else
-			Target = First ? First : Second;
-	}
-
-	if (!Target)
-	{
-		UE_LOG(LogZeroGCombo, Warning, TEXT("[SwitchWeapon] no valid target"));
-		return false;
-	}
-
-	// ═══ 瞬移 ═══
-	USkeletalMeshComponent* Mesh = WeaponComp->GetAttachWeaponMeshComp();
-	if (!Mesh)
-	{
-		UE_LOG(LogZeroGCombo, Warning, TEXT("[SwitchWeapon] no attach mesh"));
-		return false;
-	}
-
-	if (Current)
-	{
-		Current->AttachToComponent(Mesh, FAttachmentTransformRules::SnapToTargetIncludingScale, Current->UnEquipAttachSocketName);
-		UE_LOG(LogZeroGCombo, Log, TEXT("[SwitchWeapon] %s → snap to '%s'"), *Current->GetName(), *Current->UnEquipAttachSocketName.ToString());
-	}
-
-	Target->AttachToComponent(Mesh, FAttachmentTransformRules::SnapToTargetIncludingScale, Target->EquipAttachSocketName);
-	UE_LOG(LogZeroGCombo, Log, TEXT("[SwitchWeapon] %s → snap to '%s'"), *Target->GetName(), *Target->EquipAttachSocketName.ToString());
-
-	// ═══ 状态 ═══
-	WeaponComp->CurrentWeapon = Target;
-	WeaponComp->LastEquippedWeapon = Target;
-
-	if (ComboComponent.IsValid())
-	{
-		ComboComponent->UpdateAttackMontage(Target->KongFuData.KongFuTypeTag);
-	}
-
-	if (AZeroGCharacter* Character = Cast<AZeroGCharacter>(Avatar))
-	{
-		Character->OnUpdateWeapon();
-	}
-
-	UE_LOG(LogZeroGCombo, Log, TEXT("[SwitchWeapon] swap complete: %s → %s (tag=%s)"),
-		Current ? *Current->GetName() : TEXT("None"),
-		*Target->GetName(),
-		*Target->KongFuData.KongFuTypeTag.ToString());
-
-	return true;
 }
