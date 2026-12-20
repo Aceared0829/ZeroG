@@ -292,6 +292,24 @@ void UTraversalComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
 }
 
+FTraversalCheckInputs UTraversalComponent::BuildTraversalCheckInputs() const
+{
+	const ACharacter* Character = Cast<ACharacter>(GetOwner());
+	const UCharacterMovementComponent* Movement = Character ? Character->GetCharacterMovement() : nullptr;
+	if (!Movement) return FTraversalCheckInputs();
+
+	const FVector Forward = Character->GetActorForwardVector();
+	if (Movement->IsFalling() || Movement->IsFlying())
+	{
+		return FTraversalCheckInputs(Forward, StandingReach, FVector::ZeroVector,
+			FVector(0, 0, AirEndHeight), 30, 86);
+	}
+
+	const double Speed = FVector::DotProduct(Movement->Velocity, Forward);
+	const double Reach = FMath::Lerp(StandingReach, RunningReach, FMath::Clamp(Speed / 500.0, 0.0, 1.0));
+	return FTraversalCheckInputs(Forward, Reach, FVector::ZeroVector, FVector::ZeroVector, 30, 60);
+}
+
 void UTraversalComponent::PerformTraversalAction()
 {
 	USkeletalMeshComponent* MeshComp = CharacterProperties.Mesh;

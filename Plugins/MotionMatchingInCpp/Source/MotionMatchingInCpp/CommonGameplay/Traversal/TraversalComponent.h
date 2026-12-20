@@ -30,6 +30,18 @@ public:
 	                           FActorComponentTickFunction* ThisTickFunction) override;
 
 public:
+	/** Player forward speed, never lateral speed, extends the ground sweep. */
+	FTraversalCheckInputs BuildTraversalCheckInputs() const;
+
+	UPROPERTY(EditDefaultsOnly, Category="Traversal|Probe", meta=(ClampMin="1"))
+	double StandingReach = 75.0;
+
+	UPROPERTY(EditDefaultsOnly, Category="Traversal|Probe", meta=(ClampMin="1"))
+	double RunningReach = 350.0;
+
+	UPROPERTY(EditDefaultsOnly, Category="Traversal|Probe")
+	double AirEndHeight = 50.0;
+
 	UFUNCTION(BlueprintCallable, Category="默认")
 	void PerformTraversalAction();
 	

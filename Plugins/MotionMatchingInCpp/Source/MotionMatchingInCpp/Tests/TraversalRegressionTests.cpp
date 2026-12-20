@@ -15,6 +15,7 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/Character.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
 #include "MotionMatchingInCpp/CommonGameplay/Traversal/TraversalComponent.h"
@@ -93,6 +94,21 @@ bool FTraversalChosenActionTagTest::RunTest(const FString& Parameters)
 	Traversal->CharacterProperties.Mesh = Character->GetMesh();
 	Traversal->CharacterProperties.Capsule = Character->GetCapsuleComponent();
 	Traversal->bTraceComplex = false;
+
+	auto* Movement = Character->GetCharacterMovement();
+	Movement->SetMovementMode(MOVE_Walking);
+	Movement->Velocity = FVector(-500, 500, 0);
+	TestEqual(TEXT("Reverse and sideways motion do not extend reach"), Traversal->BuildTraversalCheckInputs().TraceForwardDistance, 75.);
+	Movement->Velocity = FVector(250, 0, 0);
+	TestEqual(TEXT("Half speed"), Traversal->BuildTraversalCheckInputs().TraceForwardDistance, 212.5);
+	Movement->Velocity = FVector(700, 0, 0);
+	TestEqual(TEXT("Clamped sprint"), Traversal->BuildTraversalCheckInputs().TraceForwardDistance, 350.);
+	Movement->SetMovementMode(MOVE_Falling);
+	const FTraversalCheckInputs Air = Traversal->BuildTraversalCheckInputs();
+	TestEqual(TEXT("Air sweep height offset"), Air.TraceEndOffset.Z, 50.);
+	TestEqual(TEXT("Air sweep half height"), Air.TraceHalfHeight, 86.);
+	TestEqual(TEXT("Air sweep distance"), Air.TraceForwardDistance, 75.);
+	Movement->Velocity = FVector::ZeroVector;
 
 	UChooserTable* Chooser = NewObject<UChooserTable>(Traversal);
 	Chooser->OutputObjectType = UAnimMontage::StaticClass();
