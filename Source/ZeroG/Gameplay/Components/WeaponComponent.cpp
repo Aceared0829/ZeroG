@@ -29,6 +29,7 @@
 #include "ProfilingDebugging/CpuProfilerTrace.h"
 
 #include "ZeroG/Gameplay/Weapon.h"
+#include "MotionMatchingInCpp/CommonGameplay/Traversal/TraversalComponent.h"
 #include "ZeroG/Player/ZeroGCharacter.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogWeaponComp, Log, All);
@@ -49,6 +50,10 @@ void UWeaponComponent::BeginPlay()
 	Super::BeginPlay();
 	
 	InitializeAttachWeaponMeshComp();
+	if (auto* Traversal = GetOwner()->FindComponentByClass<UTraversalComponent>())
+	{
+		Traversal->OnTraversalStateChanged.AddUObject(this, &UWeaponComponent::SetTraversalGrip);
+	}
 	SetComponentTickEnabled(false);
 	TraceQueryParams.AddIgnoredActor(GetOwner());
 	//异步加载武器（避免同步 SpawnActor 阻塞主线程）
@@ -84,6 +89,10 @@ void UWeaponComponent::EnsureAbilitiesPreGranted()
 
 void UWeaponComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	if (auto* Traversal = GetOwner()->FindComponentByClass<UTraversalComponent>())
+		Traversal->OnTraversalStateChanged.RemoveAll(this);
+	SetTraversalGrip(false);
+	UpdateGripBlend(1.f);
 	SetWeaponTraceActive(false);
 	WeaponPreloadHandle.Reset();
 	Super::EndPlay(EndPlayReason);
@@ -242,11 +251,51 @@ void UWeaponComponent::LoadWeaponsByDefault()
 }
 
 
-// Called every frame
+void UWeaponComponent::SetTraversalGrip(bool bStow)
+{
+	AWeapon* Weapon = CurrentWeapon.Get();
+	if (!bStow && StowedWeapon.Get() != Weapon)
+	{
+		StowedWeapon.Reset();
+		return;
+	}
+	if (!IsValid(Weapon) || !IsValid(AttachWeaponMeshComp) || bIsDoingWeaponTrace) return;
+	const FName Socket = bStow ? Weapon->UnEquipAttachSocketName : Weapon->EquipAttachSocketName;
+	if (!AttachWeaponMeshComp->DoesSocketExist(Socket)) return;
+	if (!Weapon->AttachToComponent(AttachWeaponMeshComp, FAttachmentTransformRules::KeepWorldTransform, Socket)) return;
+	StowedWeapon = bStow ? Weapon : nullptr;
+	BlendingWeapon = Weapon;
+	GripStart = Weapon->GetRootComponent()->GetRelativeTransform();
+	GripAlpha = 0.f;
+	SetComponentTickEnabled(true);
+}
+
+void UWeaponComponent::UpdateGripBlend(float DeltaTime)
+{
+	if (GripAlpha >= 1.f) return;
+	if (BlendingWeapon.IsValid() && BlendingWeapon.Get() == CurrentWeapon.Get())
+	{
+		GripAlpha = FMath::Min(1.f, GripAlpha + DeltaTime / .12f);
+		FTransform Relative;
+		Relative.Blend(GripStart, FTransform::Identity, FMath::SmoothStep(0.f, 1.f, GripAlpha));
+		BlendingWeapon->GetRootComponent()->SetRelativeTransform(Relative);
+	}
+	else
+	{
+		GripAlpha = 1.f;
+	}
+	if (GripAlpha >= 1.f)
+	{
+		BlendingWeapon.Reset();
+		if (!bIsDoingWeaponTrace) SetComponentTickEnabled(false);
+	}
+}
+
 void UWeaponComponent::TickComponent(float DeltaTime, ELevelTick TickType,
                                      FActorComponentTickFunction* ThisTickFunction)
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
+	UpdateGripBlend(DeltaTime);
 
 	if (bIsDoingWeaponTrace && ++WeaponTraceFrameCounter >= WeaponTraceFrameInterval)
 	{
@@ -321,6 +370,7 @@ bool UWeaponComponent::CommitWeaponChange(AWeapon* Target)
 		return false;
 	}
 
+	UpdateGripBlend(1.f);
 	const auto& Rules = FAttachmentTransformRules::SnapToTargetIncludingScale;
 	if (Previous && !Previous->AttachToComponent(AttachWeaponMeshComp, Rules, Previous->UnEquipAttachSocketName))
 	{
@@ -337,6 +387,7 @@ bool UWeaponComponent::CommitWeaponChange(AWeapon* Target)
 
 	SetWeaponTraceActive(false);
 	LastEquippedWeapon = Target ? Target : Previous;
+	StowedWeapon.Reset();
 	CurrentWeapon = Target;
 	WillToEquipWeapon = nullptr;
 	OnUpdateWeapon.Broadcast();
@@ -374,6 +425,9 @@ void UWeaponComponent::BeginWeaponTrace(UNiagaraSystem* SwingEffect, UNiagaraSys
 		return;
 	}
 
+	// An attack interrupting the return blend must trace from the hand immediately.
+	SetTraversalGrip(false);
+	UpdateGripBlend(1.f);
 	ActiveImpactEffect = ImpactEffect;
 	ActiveImpactScale = ImpactScale;
 	UpdateWeaponTraceState(true);
@@ -418,7 +472,7 @@ void UWeaponComponent::UpdateWeaponTraceState(bool bActive)
 	{
 		UpdateAllSocketLocations();
 	}
-	SetComponentTickEnabled(bTraceHere);
+	SetComponentTickEnabled(bTraceHere || GripAlpha < 1.f);
 }
 
 void UWeaponComponent::PlayTraceHitEffect(const FHitResult& HitResult)

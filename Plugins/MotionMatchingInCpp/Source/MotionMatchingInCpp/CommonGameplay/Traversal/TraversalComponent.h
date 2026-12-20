@@ -84,6 +84,10 @@ public:
 	ETraversalAttempt TryStartTraversal(const FTraversalCheckInputs& Inputs, EDrawDebugTrace::Type DebugType = EDrawDebugTrace::None);
 	void CancelTraversal();
 
+	// Local presentation on the predicting pawn, authority and simulated proxies.
+	DECLARE_MULTICAST_DELEGATE_OneParam(FOnTraversalStateChanged, bool);
+	FOnTraversalStateChanged OnTraversalStateChanged;
+
 private:
 	UFUNCTION(Server, Reliable)
 	void ServerRequestTraversal(uint32 RequestId, ETraversalActionType PredictedAction, FVector_NetQuantize FrontLedge);

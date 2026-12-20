@@ -214,6 +214,14 @@ public:
 	bool UsingWeapon() const;
 
 private:
+	// Traversal changes the visual socket only. Combat ownership and stats stay unchanged.
+	void SetTraversalGrip(bool bStow);
+	void UpdateGripBlend(float DeltaTime);
+	TWeakObjectPtr<AWeapon> StowedWeapon;
+	TWeakObjectPtr<AWeapon> BlendingWeapon;
+	FTransform GripStart;
+	float GripAlpha = 1.f;
+
 	void PreLoadWeaponsAsync();
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	// 持有加载句柄，避免切换武器或 GC 后动画蓝图只能读到空的软引用。

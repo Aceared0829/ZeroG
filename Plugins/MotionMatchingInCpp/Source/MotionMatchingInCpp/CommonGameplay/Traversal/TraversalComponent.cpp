@@ -373,6 +373,7 @@ bool UTraversalComponent::BeginTraversal(const FTraversalCheckResult& Candidate)
 	UCapsuleComponent* Capsule = CharacterProperties.Capsule;
 	bAddedIgnore = !Capsule->GetMoveIgnoreComponents().Contains(Candidate.HitComponent);
 	if (bAddedIgnore) Capsule->IgnoreComponentWhenMoving(Candidate.HitComponent, true);
+	OnTraversalStateChanged.Broadcast(true);
 	ASC->AddLooseGameplayTag(FGameplayTag::RequestGameplayTag(TEXT("Abilities.Traversal")));
 	if (ActiveMontageHelper != Helper) return false;
 	Movement->SetMovementMode(MOVE_Flying);
@@ -403,6 +404,7 @@ void UTraversalComponent::FinishTraversal(uint32 Id, bool bCompleted)
 		CharacterProperties.Capsule->IgnoreComponentWhenMoving(TraversalResult.HitComponent, false);
 	}
 	bAddedIgnore = false;
+	OnTraversalStateChanged.Broadcast(false);
 
 	if (auto* Character = Cast<ACharacter>(GetOwner()))
 	{
