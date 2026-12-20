@@ -142,7 +142,7 @@ void AZeroGCharacter::PawnClientRestart()
 	Super::PawnClientRestart();
 	bJumpHeld = false;
 	UEnhancedInputComponent* Input = Cast<UEnhancedInputComponent>(InputComponent);
-	if (!Input || !TraversalJumpAction || !bUseNativeTraversal || !FindComponentByClass<UTraversalComponent>()) return;
+	if (!Input || !TraversalJumpAction || !FindComponentByClass<UTraversalComponent>()) return;
 
 	// PawnClientRestart binds blueprint delegates after SetupPlayerInputComponent.
 	// Replace only this pawn's jump bindings, including those in older offline packs.

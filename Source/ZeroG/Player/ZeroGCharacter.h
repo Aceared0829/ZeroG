@@ -213,9 +213,6 @@ private:
 	UPROPERTY(EditDefaultsOnly, Category="Input|Traversal")
 	TObjectPtr<UInputAction> TraversalJumpAction;
 
-	UPROPERTY(EditDefaultsOnly, Category="Input|Traversal")
-	bool bUseNativeTraversal = true;
-
 	void HandleJumpStarted();
 	void HandleJumpHeld();
 	void HandleJumpReleased();
