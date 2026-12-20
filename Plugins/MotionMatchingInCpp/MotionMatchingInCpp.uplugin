@@ -96,10 +96,6 @@
     {
       "Name": "AbilitySystemGameFeatureActions",
       "Enabled": true
-    },
-    {
-      "Name": "StructUtils",
-      "Enabled": true
     }
   ],
   "SupportURL": ""

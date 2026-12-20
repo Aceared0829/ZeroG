@@ -47,7 +47,6 @@ public class MotionMatchingInCpp : ModuleRules
 				"GameplayTags",
 				"GameplayAbilities",
 				"GameplayTasks",
-				"StructUtils",
 				"Chooser",
 				"AnimationWarpingRuntime"
 				// ... add private dependencies that you statically link with here ...	
