@@ -57,25 +57,18 @@ ACharacter
 
 ## Traversal
 
-原生流程的主要顺序为：
+本地 UE 5.9 工作区的 BP_ZeroGPlayerCharacter 在蓝图中配置一个原生 UTraversalComponent。玩家输入和战斗规则由 AZeroGCharacter 提供。插件通过 IInterface_PlayerCharacter 读取运动状态与角色准入策略。动画蓝图仍提供 PoseHistory 和交互变换，CHT_TraversalMontages 决定动作类型、蒙太奇及起播时间。
 
 ```text
-TryTraversalAction
-  障碍与前后边缘检测
-  构造 Chooser 输入并求值
-  读取最终动作类型和 Montage
-  检查对应动作的禁用标签
-  发布 TraversalResult
-  PerformTraversalAction / 复制路径
-  Warp 目标、移动状态与 Montage 播放
-  播放结束或中断时清理
+IA_Jump → PawnClientRestart 注册的 Started / Triggered
+  BuildTraversalCheckInputs → TryStartTraversal
+    EvaluateTraversal → DetectObstacle → CheckClearance → SelectMontage → TagCompare
+    BeginTraversal → Motion Warping、胶囊忽略、ASC、移动模式、Montage
+    联机请求 → 服务端重新检测 → 确认或撤销预测
+    FinishTraversal → 按动作实例释放状态
 ```
 
-动作禁用检查依赖 Chooser 的最终 ActionType，不能放在仍为 `None` 的初始结果上。回归测试调用真实 `TryTraversalAction`，而不是另写一份选择逻辑验证自身。
-
-`PlayMontageHelpers` 封装播放与终止回调。Traversal 同时涉及位移、动画、碰撞、ASC 和网络状态；现有源码及自动化测试没有证明所有动画资源、Root Motion 效果和网络分支都已验证。
-
-原完整工程中存在 Blueprint Traversal 与原生组件并存的情况。无资产快照只展示原生实现，不能核实实际输入绑定、Chooser 表结构或 Blueprint 调用方。
+选择成功不会自动发布结果。禁用动作按 Chooser 输出的最终类型检查。原蓝图调用方仍可使用 TryTraversalAction 包装入口。详见[跑酷运行时与回归测试](Traversal.md)。
 
 ## 内容契约
 
