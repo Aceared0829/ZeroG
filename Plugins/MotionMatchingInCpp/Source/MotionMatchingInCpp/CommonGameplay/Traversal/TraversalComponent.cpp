@@ -7,6 +7,7 @@
 #include "AbilitySystemComponent.h"
 #include "AbilitySystemInterface.h"
 #include "Animation/AnimInstance.h"
+#include "Animation/AnimMontage.h"
 #include "AnimationWarpingLibrary.h"
 #include "Components/SkeletalMeshComponent.h"
 
@@ -32,6 +33,43 @@ DEFINE_LOG_CATEGORY(LogTraversalComponent);
 
 namespace
 {
+// Pose matching can return the first sample of a long approach. Starting that far
+// back when already near the rail makes FrontLedge pull the capsule backwards.
+// Only trim the approach. Never seek through hand contact or an airborne catch.
+float MatchApproach(const UAnimMontage* Montage, float SelectedTime, double Distance, double Radius)
+{
+	TArray<FMotionWarpingWindowData> Windows;
+	UMotionWarpingUtilities::GetMotionWarpingWindowsForWarpTargetFromAnimation(
+		Montage, TEXT("FrontLedge"), Windows);
+	if (Windows.IsEmpty() || SelectedTime >= Windows[0].StartTime) return SelectedTime;
+
+	float Low = SelectedTime;
+	float High = Windows[0].StartTime;
+	float Authored = 0.f;
+	const FName Curve(TEXT("Distance_From_Ledge"));
+	const bool HasDistance = UAnimationWarpingLibrary::GetCurveValueFromAnimation(Montage, Curve, Low, Authored)
+		&& Authored < 0.f;
+	const auto Remaining = [&](float Time)
+	{
+		float Value = 0.f;
+		if (HasDistance && UAnimationWarpingLibrary::GetCurveValueFromAnimation(Montage, Curve, Time, Value))
+			return -double(Value);
+
+		// Mantles may have no distance curve. Leave room to plant both hands.
+		const auto Root = Montage->ExtractRootMotionFromTrackRange(Time, Windows[0].StartTime,
+			FAnimExtractContext(double(Time), true));
+		return Root.GetTranslation().Size2D() + 2.0 * Radius;
+	};
+	if (Remaining(Low) <= Distance) return Low;
+	for (int32 Step = 0; Step < 10; ++Step)
+	{
+		const float Mid = (Low + High) * .5f;
+		if (Remaining(Mid) > Distance) Low = Mid;
+		else High = Mid;
+	}
+	return High;
+}
+
 FString TraversalActionToString(const ETraversalActionType ActionType)
 {
 	return UEnum::GetValueAsString(ActionType);
@@ -819,6 +857,13 @@ bool UTraversalComponent::SelectMontage(FTraversalCheckResult& TraversalCheckRes
 		       OutputContextIndex);
 	}
 
+	if (IsValid(ChosenMontage) && CharacterProperties.MovementMode == OnGround &&
+		CharacterProperties.Speed > 0. && CharacterProperties.Capsule)
+	{
+		const double Distance = FVector::DistXY(TraversalCheckResult.FrontLedgeLocation, GetOwner()->GetActorLocation());
+		TraversalCheckResult.StartTime = MatchApproach(ChosenMontage, TraversalCheckResult.StartTime,
+			Distance, CharacterProperties.Capsule->GetScaledCapsuleRadius());
+	}
 	TraversalCheckResult.ChosenMontage = ChosenMontage;
 	TraversalCheckResult.PlayRate = 1.0;
 	UE_LOG(LogTraversalComponent, Log,
