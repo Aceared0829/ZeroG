@@ -110,7 +110,7 @@ private:
 
 	ETraversalAttempt DetectObstacle(const FTraversalCheckInputs& Inputs, EDrawDebugTrace::Type DebugType,
 		FTraversalCheckResult& Result, TArray<FName>& Tags);
-	bool CheckClearance(const FHitResult& Hit, EDrawDebugTrace::Type DebugType, FTraversalCheckResult& Result);
+	bool CheckClearance(EDrawDebugTrace::Type DebugType, FTraversalCheckResult& Result);
 	bool SelectMontage(FTraversalCheckResult& Result);
 	bool RefreshCharacterProperties();
 

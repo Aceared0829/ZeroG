@@ -550,7 +550,7 @@ ETraversalAttempt UTraversalComponent::DetectObstacle(const FTraversalCheckInput
 	EDrawDebugTrace::Type DebugType, FTraversalCheckResult& TraversalCheckResult, TArray<FName>& TagsToCompare)
 {
 	const FVector ActorLocation = GetOwner()->GetActorLocation();
-	FHitResult TopSweepResult;
+	FHitResult ObstacleHit;
 	const int32 DrawDebugLevel = UKismetSystemLibrary::GetConsoleVariableIntValue(TEXT("DDCvar.Traversal.DrawDebugLevel"));
 	const float DrawDebugDuration = UKismetSystemLibrary::GetConsoleVariableFloatValue(TEXT("DDCvar.Traversal.DrawDebugDuration"));
 	const FVector SweepStart = ActorLocation + Inputs.TraceOriginOffset;
@@ -566,7 +566,7 @@ ETraversalAttempt UTraversalComponent::DetectObstacle(const FTraversalCheckInput
 	bool bInitialHit = UKismetSystemLibrary::CapsuleTraceSingle(
 		this, SweepStart, SweepEnd, Inputs.TraceRadius, Inputs.TraceHalfHeight,
 		UEngineTypes::ConvertToTraceType(ECC_Visibility), bTraceComplex, ActorsToIgnore,
-		InitialDebugDrawType, TopSweepResult, true,
+		InitialDebugDrawType, ObstacleHit, true,
 		FLinearColor::Black, FLinearColor::Black, DrawDebugDuration);
 
 	if (!bInitialHit)
@@ -574,7 +574,7 @@ ETraversalAttempt UTraversalComponent::DetectObstacle(const FTraversalCheckInput
 		return ETraversalAttempt::NoObstacle;
 	}
 
-	if (AActor* HitActor = TopSweepResult.GetActor())
+	if (AActor* HitActor = ObstacleHit.GetActor())
 	{
 		for (const FName& Tag : HitActor->Tags)
 		{
@@ -585,15 +585,15 @@ ETraversalAttempt UTraversalComponent::DetectObstacle(const FTraversalCheckInput
 		}
 	}
 
-	TagsToCompare = TopSweepResult.GetActor() ? TopSweepResult.GetActor()->Tags : TArray<FName>();
-	if (UPrimitiveComponent* HitComp = TopSweepResult.GetComponent())
+	TagsToCompare = ObstacleHit.GetActor() ? ObstacleHit.GetActor()->Tags : TArray<FName>();
+	if (UPrimitiveComponent* HitComp = ObstacleHit.GetComponent())
 	{
 		TagsToCompare.Append(HitComp->ComponentTags);
 	}
 
-	TraversalCheckResult.HitComponent = TopSweepResult.GetComponent();
+	TraversalCheckResult.HitComponent = ObstacleHit.GetComponent();
 
-	UTraversalCalculationsFunctionLibrary::TryAndCalculateLedges(this, TopSweepResult, TraversalCheckResult);
+	UTraversalCalculationsFunctionLibrary::TryAndCalculateLedges(this, ObstacleHit, TraversalCheckResult);
 
 	if (DrawDebugLevel >= 1)
 	{
@@ -614,12 +614,11 @@ ETraversalAttempt UTraversalComponent::DetectObstacle(const FTraversalCheckInput
 		return ETraversalAttempt::InvalidLedge;
 	}
 
-	return CheckClearance(TopSweepResult, DebugType, TraversalCheckResult)
+	return CheckClearance(DebugType, TraversalCheckResult)
 		? ETraversalAttempt::Ready : ETraversalAttempt::NoClearance;
 }
 
-bool UTraversalComponent::CheckClearance(const FHitResult& TopSweepResult,
-	EDrawDebugTrace::Type DebugType, FTraversalCheckResult& TraversalCheckResult)
+bool UTraversalComponent::CheckClearance(EDrawDebugTrace::Type DebugType, FTraversalCheckResult& TraversalCheckResult)
 {
 	const FVector ActorLocation = GetOwner()->GetActorLocation();
 	const float CapsuleRadius = CharacterProperties.Capsule->GetScaledCapsuleRadius();
@@ -702,9 +701,9 @@ bool UTraversalComponent::CheckClearance(const FHitResult& TopSweepResult,
 	}
 	else
 	{
-		// ObstacleDepth = VectorLengthXY(TopSweepResult.ImpactPoint - FrontLedgeLocation)
+		// Measure the usable top up to the obstruction, not the initial wall hit.
 		TraversalCheckResult.ObstacleDepth = FVector::DistXY(
-			TopSweepResult.ImpactPoint, TraversalCheckResult.FrontLedgeLocation);
+			BackRoomHitResult.ImpactPoint, TraversalCheckResult.FrontLedgeLocation);
 		TraversalCheckResult.bHasBackLedge = false;
 	}
 

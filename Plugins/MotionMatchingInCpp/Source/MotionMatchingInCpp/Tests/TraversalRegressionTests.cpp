@@ -188,6 +188,15 @@ bool FTraversalChosenActionTagTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Headroom blocked"), Traversal->EvaluateTraversal(Inputs, Candidate) == ETraversalAttempt::NoClearance);
 	Ceiling->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	TestTrue(TEXT("Clearance restored"), Traversal->EvaluateTraversal(Inputs, Candidate) == ETraversalAttempt::Ready);
+	// A beam beyond the standing area blocks passage over the back edge, but
+	// the top is still deep enough to mantle. The wall hit is only 1 cm from
+	// the front ledge and must never be used to measure this clearance.
+	auto* Beam = SpawnBox(FVector(210, 0, 200), FVector(.2, 2, 1.8));
+	if (!TestNotNull(TEXT("Rear obstruction"), Beam)) return false;
+	TestTrue(TEXT("Clear front landing remains selectable"), Traversal->EvaluateTraversal(Inputs, Candidate) == ETraversalAttempt::Ready);
+	TestFalse(TEXT("No passage beyond beam"), Candidate.bHasBackLedge);
+	TestTrue(TEXT("Depth is measured to the obstruction"), FMath::IsNearlyEqual(Candidate.ObstacleDepth, 99., 2.));
+	Beam->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	TestTrue(TEXT("Missing ASC cannot start"), Traversal->TryStartTraversal(Inputs) == ETraversalAttempt::PlaybackFailed);
 	TestNull(TEXT("Failed playback was not published"), Traversal->TraversalResult.ChosenMontage.Get());
 	Traversal->TraversalMontagesChooser = nullptr;
