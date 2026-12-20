@@ -20,6 +20,8 @@
 
 #include "AbilitySystemComponent.h"
 #include "EnhancedInputComponent.h"
+#include "MotionMatchingInCpp/CommonGameplay/Traversal/TraversalComponent.h"
+#include "UObject/ConstructorHelpers.h"
 #include "InputAction.h"
 #include "ZeroG/Gameplay/Abilities/GameplayAbility_SwitchWeaponAttack.h"
 #include "Abilities/GameplayAbilityTargetTypes.h"
@@ -41,6 +43,8 @@ AZeroGCharacter::AZeroGCharacter()
 {
 	// Set this character to call Tick() every frame.  You can turn this off to improve performance if you don't need it.
 	PrimaryActorTick.bCanEverTick = true;
+	static ConstructorHelpers::FObjectFinder<UInputAction> JumpAsset(TEXT("/MotionMatchingInCpp/Input/IA_Jump.IA_Jump"));
+	TraversalJumpAction = JumpAsset.Object;
 	HitCameraShakeClass = UZeroGHitCameraShake::StaticClass();
 	
 	RetargetedSkeletalMeshComp = CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("RetargetedSkeletalMeshComp"));
@@ -132,6 +136,56 @@ bool AZeroGCharacter::CanStartTraversal() const
 	return ASC && !ASC->HasMatchingGameplayTag(Attack) && !ASC->HasMatchingGameplayTag(Dodge);
 }
 
+void AZeroGCharacter::PawnClientRestart()
+{
+	Super::PawnClientRestart();
+	bJumpHeld = false;
+	UEnhancedInputComponent* Input = Cast<UEnhancedInputComponent>(InputComponent);
+	if (!Input || !TraversalJumpAction || !bUseNativeTraversal || !FindComponentByClass<UTraversalComponent>()) return;
+
+	// PawnClientRestart binds blueprint delegates after SetupPlayerInputComponent.
+	// Replace only this pawn's jump bindings, including those in older offline packs.
+	TArray<uint32> Handles;
+	for (const auto& Binding : Input->GetActionEventBindings())
+	{
+		if (Binding->GetAction() == TraversalJumpAction && Binding->IsBoundToObject(this))
+			Handles.Add(Binding->GetHandle());
+	}
+	for (uint32 Handle : Handles) Input->RemoveBindingByHandle(Handle);
+	Input->BindAction(TraversalJumpAction, ETriggerEvent::Started, this, &AZeroGCharacter::HandleJumpStarted);
+	Input->BindAction(TraversalJumpAction, ETriggerEvent::Triggered, this, &AZeroGCharacter::HandleJumpHeld);
+	Input->BindAction(TraversalJumpAction, ETriggerEvent::Completed, this, &AZeroGCharacter::HandleJumpReleased);
+	Input->BindAction(TraversalJumpAction, ETriggerEvent::Canceled, this, &AZeroGCharacter::HandleJumpReleased);
+}
+
+void AZeroGCharacter::HandleJumpStarted()
+{
+	bJumpHeld = true;
+	JumpStartedFrame = GFrameCounter;
+	auto* Traversal = FindComponentByClass<UTraversalComponent>();
+	if (Traversal)
+	{
+		const auto Status = Traversal->TryStartTraversal(Traversal->BuildTraversalCheckInputs());
+		if (Status == ETraversalAttempt::Started || Status == ETraversalAttempt::Busy) return;
+	}
+	Jump();
+}
+
+void AZeroGCharacter::HandleJumpHeld()
+{
+	if (!bJumpHeld || GFrameCounter == JumpStartedFrame) return;
+	if (auto* Traversal = FindComponentByClass<UTraversalComponent>(); Traversal && !Traversal->bIsDoingTraversalAction)
+	{
+		Traversal->TryStartTraversal(Traversal->BuildTraversalCheckInputs());
+	}
+}
+
+void AZeroGCharacter::HandleJumpReleased()
+{
+	bJumpHeld = false;
+	StopJumping();
+}
+
 void AZeroGCharacter::RequestSwitchWeaponAttack()
 {
 	if (UAbilitySystemComponent* ASC = GetAbilitySystemComponent())
@@ -168,6 +222,8 @@ void AZeroGCharacter::OnRep_PlayerState()
 
 void AZeroGCharacter::UnPossessed()
 {
+	HandleJumpReleased();
+	if (auto* Traversal = FindComponentByClass<UTraversalComponent>()) Traversal->CancelTraversal();
 	RemoveWeaponAttackContribution();
 	Super::UnPossessed();
 }

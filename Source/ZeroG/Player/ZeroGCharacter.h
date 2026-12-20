@@ -199,6 +199,7 @@ public:
 
 	// Called to bind functionality to input
 	virtual bool CanStartTraversal() const override;
+	virtual void PawnClientRestart() override;
 	virtual void SetupPlayerInputComponent(class UInputComponent* PlayerInputComponent) override;
 	
 	virtual void GetLifetimeReplicatedProps(TArray<class FLifetimeProperty>& OutLifetimeProps) const override;
@@ -208,6 +209,18 @@ public:
 private:
 	UPROPERTY(EditDefaultsOnly, Category = "Input|Combat")
 	TObjectPtr<UInputAction> SwitchWeaponAttackAction;
+
+	UPROPERTY(EditDefaultsOnly, Category="Input|Traversal")
+	TObjectPtr<UInputAction> TraversalJumpAction;
+
+	UPROPERTY(EditDefaultsOnly, Category="Input|Traversal")
+	bool bUseNativeTraversal = true;
+
+	void HandleJumpStarted();
+	void HandleJumpHeld();
+	void HandleJumpReleased();
+	bool bJumpHeld = false;
+	uint64 JumpStartedFrame = 0;
 
 	void RequestSwitchWeaponAttack();
 	void InitAbilityActorInformation();

@@ -25,6 +25,7 @@ struct FScenario
 	double Height;
 	bool bDrop;
 	const TCHAR* Action;
+	bool bCatch = false;
 };
 
 static constexpr FScenario Cases[] = {
@@ -33,6 +34,7 @@ static constexpr FScenario Cases[] = {
 	{TEXT("Drop"), 50, 85, true, TEXT("Vault")},
 	{TEXT("Platform"), 400, 115, false, TEXT("Mantle")},
 	{TEXT("Forbidden"), 50, 85, false, TEXT("")},
+	{TEXT("AirCatch"), 400, 150, false, TEXT("Catch_Cliff"), true},
 };
 
 static UStaticMeshComponent* SpawnBox(UWorld* World, FVector Location, FVector Size)
@@ -78,7 +80,7 @@ static void Run(UWorld* World)
 		{
 			SpawnBox(Game, Origin + FVector(-440, 0, -50), FVector(1000, 600, 100));
 			if (!Trial.bDrop) SpawnBox(Game, Origin + FVector(560, 0, -50), FVector(1000, 600, 100));
-			if (Trial.Depth > 0)
+			if (Trial.Depth > 0 && !Trial.bCatch)
 			{
 				auto* Wall = SpawnBox(Game, Origin + FVector(65 + Trial.Depth / 2, 0, Trial.Height / 2),
 					FVector(Trial.Depth, 400, Trial.Height));
@@ -90,6 +92,26 @@ static void Run(UWorld* World)
 			Movement->SetMovementMode(MOVE_Falling);
 		}
 		const bool ProbeOnly = FParse::Param(FCommandLine::Get(), TEXT("TraversalProbe"));
+		if (Frame == 55 && Index == 1)
+		{
+			auto* Component = Hero->FindComponentByClass<UTraversalComponent>();
+			auto* ASC = Hero->GetAbilitySystemComponent();
+			for (const TCHAR* Name : {TEXT("Combo.Attack.KongFuAttack"), TEXT("Combo.Attack.SwitchWeaponAttack"), TEXT("Combo.Dodge.Common")})
+			{
+				const FGameplayTag Blocker = FGameplayTag::RequestGameplayTag(Name);
+				ASC->AddLooseGameplayTag(Blocker);
+				FTraversalCheckResult Result;
+				Failed |= !Component || Component->EvaluateTraversal(Component->BuildTraversalCheckInputs(), Result) != ETraversalAttempt::Blocked;
+				ASC->RemoveLooseGameplayTag(Blocker);
+			}
+		}
+		if (Trial.bCatch && Frame == 64)
+		{
+			// The obstacle only becomes reachable after take-off. A Started-only binding misses it.
+			Failed |= !Movement->IsFalling() || !Jumped;
+			SpawnBox(Game, Origin + FVector(65 + Trial.Depth / 2, 0, Trial.Height / 2),
+				FVector(Trial.Depth, 400, Trial.Height));
+		}
 		if (ProbeOnly && Frame == 60)
 		{
 			auto* Component = Hero->FindComponentByClass<UTraversalComponent>();
@@ -149,13 +171,15 @@ static void Run(UWorld* World)
 		if (Frame > 60 && Active && !Started)
 		{
 			Started = true;
+			const auto* Native = Hero->FindComponentByClass<UTraversalComponent>();
+			Failed |= !Native || !Native->bIsDoingTraversalAction;
 			const FString Montage = GetNameSafe(Hero->GetMesh()->GetAnimInstance()->GetCurrentActiveMontage());
 			Failed |= !Montage.Contains(Trial.Action);
 			UE_LOG(LogTemp, Display, TEXT("TRTEST %s frame=%d montage=%s"), Trial.Name, Frame,
 				*Montage);
 		}
 		if (Frame > 60 && Movement->IsFalling() && Movement->Velocity.Z > 150) Jumped = true;
-		if (Frame < (ProbeOnly ? 62 : 220)) return true;
+		if (Frame < (ProbeOnly ? 62 : (Trial.bCatch ? 420 : 220))) return true;
 		const bool ExpectJump = !*Trial.Action;
 		Failed |= Active || Movement->IsFlying() || (ProbeOnly ? Started : (ExpectJump ? !Jumped || Started : !Started));
 		const FVector End = Hero->GetActorLocation() - Origin;
@@ -166,7 +190,7 @@ static void Run(UWorld* World)
 		}
 		UE_LOG(LogTemp, Display, TEXT("TRTEST %s started=%d jump=%d active=%d mode=%d position=%s"),
 			Trial.Name, Started, Jumped, Active, int32(Movement->MovementMode), *(Hero->GetActorLocation() - Origin).ToString());
-		if (++Index < UE_ARRAY_COUNT(Cases))
+		if (++Index < UE_ARRAY_COUNT(Cases) && !(Cases[Index].bCatch && (ProbeOnly || Direct)))
 		{
 			Frame = 0;
 			Jumped = Started = false;
