@@ -26,6 +26,8 @@ ATestDamageActor::ATestDamageActor()
 void ATestDamageActor::BeginPlay()
 {
 	Super::BeginPlay();
+	// BP_TDA rotates its health widget toward the local camera. Dedicated servers have none.
+	if (GetNetMode() == NM_DedicatedServer) SetActorTickEnabled(false);
 	
 	InitAbilityActorInformation();
 }
