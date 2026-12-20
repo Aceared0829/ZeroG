@@ -13,9 +13,10 @@ void UGameplayEffectComponent_RemovedApplyCDGE::OnDurationGENaturalRemoved(
 	
 	//到时候要激活这个GE
 	UGameplayEffect* CooldownGE = CooldownGameplayEffectClassRef ? CooldownGameplayEffectClassRef->GetDefaultObject<UGameplayEffect>() : nullptr;
-	TWeakObjectPtr ASC = CurrentHandle.GetOwningAbilitySystemComponent();
-	if (CooldownGE&&ASC.IsValid())
+	// 移除回调触发时 GE 已标记 PendingRemove，仍可从句柄取得原始拥有者。
+	UAbilitySystemComponent* ASC = CurrentHandle.GetOwner();
+	if (CooldownGE && IsValid(ASC) && ASC->IsOwnerActorAuthoritative())
 	{
-		ASC.Get()->ApplyGameplayEffectToSelf(CooldownGE, 1, ASC->MakeEffectContext());
+		ASC->ApplyGameplayEffectToSelf(CooldownGE, 1, ASC->MakeEffectContext());
 	}
 }

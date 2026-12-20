@@ -40,6 +40,10 @@ bool UGameplayAbility_SpecialKongFuAttack::CanActivateAbility(const FGameplayAbi
 	AActor* Avatar = ActorInfo->AvatarActor.Get();
 	UAbilitySystemComponent* ASC = ActorInfo->AbilitySystemComponent.Get();
 
+	if (!Avatar || !Avatar->Implements<UAttackSystemInterface>()) return false;
+	const UComboComponent* Combo = IAttackSystemInterface::Execute_GetComboComponent(Avatar);
+	if (!Combo || !Combo->SpecialKongFuAttackMontageCurrentToPlay) return false;
+
 	// 检查各种状态标签
 	const bool bIsDodging = ASC->HasAnyMatchingGameplayTags(FComboGameplayTag::TAGS_DodgeTags);  // 是否正在闪避
 	const bool bIsLightAttacking = ASC->HasMatchingGameplayTag(FComboGameplayTag::TAG_LightAttackTag);  // 是否正在轻击
@@ -80,6 +84,7 @@ bool UGameplayAbility_SpecialKongFuAttack::CanActivateAbility(const FGameplayAbi
 void UGameplayAbility_SpecialKongFuAttack::SelectMontageToPlay_Implementation()
 {
 	Super::SelectMontageToPlay_Implementation();
+	GameplayMontage = nullptr;
 	AActor* AvatarActor = GetAvatarActorFromActorInfo();
 	if (!AvatarActor)
 	{
@@ -94,11 +99,7 @@ void UGameplayAbility_SpecialKongFuAttack::SelectMontageToPlay_Implementation()
 		return;
 	}
 	
-	if (!ComboComponent.IsValid())
-	{
-		ComboComponent = IAttackSystemInterface::Execute_GetComboComponent(AvatarActor);
-	}
-	
+	ComboComponent = IAttackSystemInterface::Execute_GetComboComponent(AvatarActor);
 	if (!ComboComponent.IsValid())
 	{
 		UE_LOG(LogTemp, Warning, TEXT("UGameplayAbility_SpecialKongFuAttack::SelectMontageToPlay_Implementation ComboComponent is null"));
