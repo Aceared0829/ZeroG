@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "repository": "Aceared0829/ZeroG",
-  "releaseTag": "local-zerog-20261220091059",
-  "sourceRevision": "a40a2f366d4147a55329c0cc065c2219b6e12134",
-  "createdUtc": "2026-12-20T09:10:59.650798+00:00",
+  "releaseTag": "local-zerog-20261220093006",
+  "sourceRevision": "a7df0e839aa3a33b36eff21f1b9bfa0989008d6c",
+  "createdUtc": "2026-12-20T09:30:06.577395+00:00",
   "assetBasis": "local working tree, unpublished",
   "excludedPaths": [
     "Content/Developers/"
@@ -293,6 +293,11 @@
       "name": "local-zerog-20261220091059-56.zip",
       "size": 63258654,
       "sha256": "fd7651962b3c710f9a230fe7d20db27d6d218cc360e963fa8ff21b39edcd47e9"
+    },
+    {
+      "name": "local-zerog-20261220093006-starts.zip",
+      "size": 8015,
+      "sha256": "c11f7fd47db3bf5f27fbc2a20c60de5119ae63f784e7498fb491f711cb5df35f"
     }
   ],
   "files": [
@@ -35071,6 +35076,30 @@
       "part": "local-zerog-20261220091059-56.zip",
       "size": 1619390,
       "sha256": "f928ff0f647c1eb63f895e38bf338e73ad1bc77f877408ed9b2a2cc04ec46d3c"
+    },
+    {
+      "path": "Content/__ExternalActors__/ZeroG/Maps/Main/MainMap/1/Z1/CP336XZPWOE05D9WW7T0Z6.uasset",
+      "part": "local-zerog-20261220093006-starts.zip",
+      "size": 4242,
+      "sha256": "6011b629812ff4aff8d7536e0e40d01819133fed69ab9256dcca7a37b3ba751e"
+    },
+    {
+      "path": "Content/__ExternalActors__/ZeroG/Maps/Main/MainMap/6/7R/3IR8H3Y7JFQ1GTGYD10IZU.uasset",
+      "part": "local-zerog-20261220093006-starts.zip",
+      "size": 4240,
+      "sha256": "e6976ec2c8cd7b5733260a0098447d213a98dec90d5c7fc6ee61182b63d84797"
+    },
+    {
+      "path": "Content/__ExternalActors__/ZeroG/Maps/Main/MainMap/9/QS/R39L7IMSKUJ75DCW5QP8N9.uasset",
+      "part": "local-zerog-20261220093006-starts.zip",
+      "size": 4240,
+      "sha256": "7331d207861a0ebdf16add4e548ddac905a10fe42629941a664c9354880e5556"
+    },
+    {
+      "path": "Content/__ExternalActors__/ZeroG/Maps/Main/MainMap/C/70/WLWBYCO5LMY9GVQDOC8SZO.uasset",
+      "part": "local-zerog-20261220093006-starts.zip",
+      "size": 4240,
+      "sha256": "433ec754ea3e02ca310dc14f8f935c3fc9feb358fffbfd82e34bfcc5f8d13352"
     }
   ]
 }
