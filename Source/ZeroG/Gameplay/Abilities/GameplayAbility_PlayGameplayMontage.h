@@ -23,6 +23,12 @@ class ZEROG_API UGameplayAbility_PlayGameplayMontage : public UGameplayAbility
 {
 	GENERATED_BODY()
 
+private:
+	friend struct FZeroGMontagePlayback;
+	TWeakObjectPtr<class UAbilityTask_PlayMontageAndWait> PlaybackTask;
+	uint64 PlaybackSerial = 0;
+
+
 public:
 	UGameplayAbility_PlayGameplayMontage();
 

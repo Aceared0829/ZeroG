@@ -2,7 +2,7 @@
 
 #include "GameplayAbility_PlayGameplayMontage.h"
 
-#include "Abilities/Tasks/AbilityTask_PlayMontageAndWait.h"
+#include "MontageAbilityPlayback.h"
 #include "AbilitySystemComponent.h"
 #include "Animation/AnimMontage.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -85,85 +85,20 @@ void UGameplayAbility_PlayGameplayMontage::ActivateAbility(const FGameplayAbilit
 		MontageData.MontageToPlay.LoadSynchronous();
 	}
 
-	ACharacter* CharacterAvatar = Cast<ACharacter>(ActorInfo->AvatarActor.Get());
-	if (!CharacterAvatar)
-	{
-		UE_LOG(LogZeroGCombo, Warning, TEXT("[PlayGameplayMontage::Activate] AvatarActor is not ACharacter"));
-		EndAbility(Handle, ActorInfo, ActivationInfo, true, false);
-		return;
-	}
-
-	UAnimInstance* AnimInstance = ActorInfo->GetAnimInstance();
-	if (!AnimInstance)
-	{
-		if (USkeletalMeshComponent* Mesh = CharacterAvatar->GetMesh())
+	if (!FZeroGMontagePlayback::Start(*this, MontagePlayDataSoftRefToHardRef(MontageData),
+		[this](ACharacter* Avatar)
 		{
-			AnimInstance = Mesh->GetAnimInstance();
-		}
-	}
-	if (!AnimInstance)
+			if (IsValid(GameplayMontage))
+			{
+				GameplayMontage->AddMotionWarp(Avatar);
+			}
+		}))
 	{
-		UE_LOG(LogZeroGCombo, Warning, TEXT("[PlayGameplayMontage::Activate] no AnimInstance"));
-		EndAbility(Handle, ActorInfo, ActivationInfo, true, false);
-		return;
-	}
-
-	UAnimMontage* ResolvedMontage = MontageData.MontageToPlay.Get();
-	if (!IsValid(ResolvedMontage))
-	{
-		UE_LOG(LogZeroGCombo, Warning, TEXT("[PlayGameplayMontage::Activate] MontageToPlay not loaded yet — skip this attack. Path=%s"),
-			*MontageData.MontageToPlay.ToSoftObjectPath().ToString());
-		EndAbility(Handle, ActorInfo, ActivationInfo, true, false);
-		return;
-	}
-
-	if (!CommitAbility(Handle, ActorInfo, ActivationInfo))
-	{
-		UE_LOG(LogZeroGCombo, Warning, TEXT("[PlayGameplayMontage::Activate] CommitAbility FAILED"));
-		EndAbility(Handle, ActorInfo, ActivationInfo, true, false);
-		return;
-	}
-
-	UE_LOG(LogZeroGCombo, Log, TEXT("[PlayGameplayMontage::Activate] playing montage=%s rate=%.2f task=%s"),
-		*ResolvedMontage->GetName(), MontageData.Rate, *MontageData.TaskInstanceName.ToString());
-
-	UAbilityTask_PlayMontageAndWait* PlayMontageAndWait = UAbilityTask_PlayMontageAndWait::CreatePlayMontageAndWaitProxy(
-		this,
-		MontageData.TaskInstanceName,
-		ResolvedMontage,
-		MontageData.Rate,
-		MontageData.StartSection,
-		MontageData.bStopWhenAbilityEnds,
-		MontageData.AnimRootMotionTranslationScale,
-		MontageData.StartTimeSeconds,
-		MontageData.bAllowInterruptAfterBlendOut
-	);
-	if (!PlayMontageAndWait)
-	{
-		UE_LOG(LogZeroGCombo, Warning, TEXT("[PlayGameplayMontage::Activate] CreatePlayMontageAndWaitProxy FAILED"));
-		EndAbility(Handle, ActorInfo, ActivationInfo, true, false);
-		return;
-	}
-
-	if (GameplayMontage)
-	{
-		GameplayMontage->AddMotionWarp(CharacterAvatar);
-	}
-
-	PlayMontageAndWait->OnInterrupted.AddDynamic(this, &UGameplayAbility_PlayGameplayMontage::OnMontageInterrupted);
-	PlayMontageAndWait->OnCancelled.AddDynamic(this, &UGameplayAbility_PlayGameplayMontage::OnMontageCancelled);
-	PlayMontageAndWait->OnCompleted.AddDynamic(this, &UGameplayAbility_PlayGameplayMontage::OnMontageComplete);
-	PlayMontageAndWait->ReadyForActivation();
-	// 播放任务可能同步失败或被其他能力打断，此时不能推进段数、冷却或切换武器。
-	if (!IsActive()) return;
-	if (!AnimInstance->Montage_IsPlaying(ResolvedMontage))
-	{
-		EndAbility(Handle, ActorInfo, ActivationInfo, true, true);
 		return;
 	}
 	// ReadyForActivation can synchronously interrupt the preceding ability. Publish
 	// this activation only after playback succeeds and that cleanup has finished.
-	if (AZeroGCharacter* Character = Cast<AZeroGCharacter>(CharacterAvatar))
+	if (AZeroGCharacter* Character = Cast<AZeroGCharacter>(ActorInfo->AvatarActor.Get()))
 	{
 		Character->SetCurrentAttackContext(Handle, ActivationInfo.GetActivationPredictionKey());
 	}
@@ -183,7 +118,7 @@ void UGameplayAbility_PlayGameplayMontage::EndAbility(const FGameplayAbilitySpec
 	{
 		Character->ClearCurrentAttackContext(Handle, ActivationInfo.GetActivationPredictionKey());
 	}
-	if (GameplayMontage && Avatar)
+	if (FZeroGMontagePlayback::Detach(*this) && GameplayMontage && Avatar)
 	{
 		GameplayMontage->RemoveMotionWarp(Avatar);
 	}
@@ -202,20 +137,17 @@ void UGameplayAbility_PlayGameplayMontage::OnMontageStarted_Implementation()
 
 void UGameplayAbility_PlayGameplayMontage::OnMontageComplete_Implementation()
 {
-	OnMontageCompleteDelegate.Broadcast();
-	EndAbility(CurrentSpecHandle, CurrentActorInfo, CurrentActivationInfo, true, false);
+	FZeroGMontagePlayback::Finish(*this, OnMontageCompleteDelegate, false);
 }
 
 void UGameplayAbility_PlayGameplayMontage::OnMontageCancelled_Implementation()
 {
-	OnMontageCancelledDelegate.Broadcast();
-	EndAbility(CurrentSpecHandle, CurrentActorInfo, CurrentActivationInfo, true, true);
+	FZeroGMontagePlayback::Finish(*this, OnMontageCancelledDelegate, true);
 }
 
 void UGameplayAbility_PlayGameplayMontage::OnMontageInterrupted_Implementation()
 {
-	OnMontageInterruptedDelegate.Broadcast();
-	EndAbility(CurrentSpecHandle, CurrentActorInfo, CurrentActivationInfo, true, false);
+	FZeroGMontagePlayback::Finish(*this, OnMontageInterruptedDelegate, false);
 }
 
 void UGameplayAbility_PlayGameplayMontage::OnTargetDataReplicated(
