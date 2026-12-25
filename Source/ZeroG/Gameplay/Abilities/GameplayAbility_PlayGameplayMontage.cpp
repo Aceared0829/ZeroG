@@ -113,6 +113,13 @@ void UGameplayAbility_PlayGameplayMontage::EndAbility(const FGameplayAbilitySpec
                                                       const FGameplayAbilityActivationInfo ActivationInfo,
                                                       bool bReplicateEndAbility, bool bWasCancelled)
 {
+	if (ActorInfo && ActorInfo->IsNetAuthority())
+	{
+		if (UAbilitySystemComponent* ASC = ActorInfo->AbilitySystemComponent.Get())
+		{
+			ASC->AbilityTargetDataSetDelegate(Handle, ActivationInfo.GetActivationPredictionKey()).RemoveAll(this);
+		}
+	}
 	// Super can broadcast end delegates that immediately activate the next attack.
 	AActor* Avatar = ActorInfo ? ActorInfo->AvatarActor.Get() : nullptr;
 	if (AZeroGCharacter* Character = Cast<AZeroGCharacter>(Avatar))

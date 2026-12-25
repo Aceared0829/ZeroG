@@ -2,6 +2,7 @@
 
 /** 实现玩家角色的 GAS 生命周期、武器攻击贡献与命中反馈。 */
 #include "ZeroGCharacter.h"
+#include "ZeroG/Gameplay/Data/LogZeroGCombo.h"
 
 #include "TimerManager.h"
 #include "ZeroGPlayerState.h"
@@ -557,7 +558,7 @@ void AZeroGCharacter::ReportHitToServer(const FHitResult& HitResult)
 	}
 
 	// 注：客户端不限频 — 同帧 SweepMulti 命中多目标是合法场景（一次挥剑砍中多个敌人）
-	// 防作弊依赖服务器侧 L2（攻击窗口 tag）+ L3（CanActorBeDamaged）+ L4（GA 自然冷却）
+	// 服务端校验激活键、当前检测段与距离，并按目标去重。
 	// LastHitReportTime 保留供调试观察，不参与拒绝逻辑
 	LastHitReportTime = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.f;
 
@@ -613,6 +614,11 @@ void AZeroGCharacter::ServerProcessReceivedHit(const FHitResult& HitResult, FGam
 		return;
 	}
 
+	if (OrdinaryHits.Targets && OrdinaryHits.Targets->Contains(HitResult.GetActor()))
+	{
+		UE_LOG(LogZeroGCombo, Verbose, TEXT("Duplicate TargetData hit key=%d segment=%u"), Key.Current, Segment);
+		return;
+	}
 	ActorBeDamaged(HitResult);
 }
 
@@ -634,28 +640,10 @@ bool AZeroGCharacter::ValidateReceivedHit(const FHitResult& HitResult) const
 		return false;
 	}
 
-	// L2 攻击窗口：攻击者 ASC 必须持有任一攻击窗口 tag（防止非攻击状态下伪造命中）
-	const UAbilitySystemComponent* OwnerASC = GetAbilitySystemComponent();
-	if (!OwnerASC)
-	{
-		UE_LOG(LogTemp, Warning, TEXT("[PR3] ValidateReceivedHit: L2 OwnerASC is null"));
-		return false;
-	}
-	const bool bInAnyAttackWindow =
-		OwnerASC->HasMatchingGameplayTag(FComboGameplayTag::TAG_LightAttackWindow) ||
-		OwnerASC->HasMatchingGameplayTag(FComboGameplayTag::TAG_SpecialAttackWindow) ||
-		OwnerASC->HasMatchingGameplayTag(FComboGameplayTag::TAG_HeavyAttackWindow) ||
-		OwnerASC->HasMatchingGameplayTag(FComboGameplayTag::TAG_KongFuAttackWindow) ||
-		OwnerASC->HasMatchingGameplayTag(FComboGameplayTag::TAG_SpecialKongFuAttackWindow) ||
-		OwnerASC->HasMatchingGameplayTag(FComboGameplayTag::TAG_SwitchWeaponAttackWindow);
-	if (!bInAnyAttackWindow)
-	{
-		UE_LOG(LogTemp, Verbose, TEXT("[PR3] ValidateReceivedHit: L2 no attack window tag"));
-		return false;
-	}
-
-	// ApplyAttackDamage checks dodge once, after rejecting duplicate targets.
-	return true;
+	// Combo input windows control chaining and can open after contact. Only an
+	// authoritative trace notify in the current activation admits a hit report.
+	return CurrentAttackSpecHandle.IsValid() && OrdinaryHits.ActiveSegment() != 0 &&
+		IsValid(GetAbilitySystemComponent());
 }
 
 void AZeroGCharacter::HandleWeaponChanged()
