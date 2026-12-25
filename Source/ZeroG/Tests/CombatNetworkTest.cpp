@@ -12,6 +12,8 @@
 #include "ZeroG/Gameplay/Abilities/GameplayAbility_ComboLight.h"
 #include "ZeroG/Gameplay/AttributeSets/AttributeSet_PlayerState.h"
 #include "ZeroG/Gameplay/Components/ComboComponent.h"
+#include "ZeroG/Gameplay/Components/WeaponComponent.h"
+#include "ZeroG/Gameplay/Weapon.h"
 #include "ZeroG/Gameplay/Data/ComboGameplayTags.h"
 #include "ZeroG/Player/ZeroGCharacter.h"
 
@@ -65,6 +67,8 @@ struct FRun : TSharedFromThis<FRun>
 		return false;
 	}
 
+	const bool Natural = FParse::Param(FCommandLine::Get(), TEXT("CombatNaturalWindow"));
+	int32 Ticks = 0;
 	bool Tick()
 	{
 		if (!ServerRun && Swing == 2 && Settled && Received(TEXT("done"))) return Finish();
@@ -76,6 +80,7 @@ struct FRun : TSharedFromThis<FRun>
 		if (!World || !World->HasBegunPlay() || World->GetNetMode() == NM_Standalone) return true;
 		const bool Server = World->GetNetMode() == NM_ListenServer;
 		ServerRun = Server;
+		if (++Ticks > 6000) return Finish(TEXT("timed out waiting for fixture or peer"));
 		AZeroGCharacter* Hero = nullptr;
 		AZeroGCharacter* Victim = nullptr;
 		for (TActorIterator<AZeroGCharacter> It(World); It; ++It)
@@ -84,14 +89,28 @@ struct FRun : TSharedFromThis<FRun>
 			if (It->IsLocallyControlled() == Server) Victim = *It;
 			else Hero = *It;
 		}
-		if (!Hero || !Victim || !Hero->ComboComp || Hero->ComboComp->LightAttackMontagesCurrentToPlay.IsEmpty()) return true;
+		if (Ticks % 300 == 0)
+		{
+			UE_LOG(LogTemp, Display, TEXT("COMBATNET wait hero=%s victim=%s handle=%d started=%d sent=%d"),
+				*GetNameSafe(Hero), *GetNameSafe(Victim), Handle.IsValid(), Started, Sent);
+		}
+		if (!Hero || !Victim || !Hero->ComboComp || !Hero->WeaponComp || !Hero->WeaponComp->FirstWeapon) return true;
+		if (!Hero->WeaponComp->CurrentWeapon)
+		{
+			if (!Hero->WeaponComp->CommitWeaponChange(Hero->WeaponComp->FirstWeapon)) return Finish(TEXT("equip failed"));
+			UE_LOG(LogTemp, Display, TEXT("COMBATNET equipped primary weapon"));
+		}
+		if (Hero->ComboComp->LightAttackMontagesCurrentToPlay.IsEmpty()) return true;
 		auto* ASC = Hero->GetAbilitySystemComponent();
 		auto* Target = Victim->GetAbilitySystemComponent();
 		const auto Health = UAttributeSet_PlayerState::GetCurrentHealthAttribute();
 		if (!ASC || !Target || !Target->HasAttributeSetForAttribute(Health)) return true;
 		const auto HP = [=]() { return Target->GetNumericAttribute(Health); };
+		if (Ticks % 300 == 0) UE_LOG(LogTemp, Display, TEXT("COMBATNET HP=%f"), HP());
 		if (!Handle.IsValid())
 		{
+			// Apply the fixture only after both avatars have initialized their attributes.
+			if (Server && !Received(TEXT("ready"))) return true;
 			for (const auto& Candidate : ASC->GetActivatableAbilities())
 			{
 				if (IsValid(Candidate.Ability) && Candidate.Ability->IsA<UGameplayAbility_ComboLight>())
@@ -101,10 +120,12 @@ struct FRun : TSharedFromThis<FRun>
 				}
 			}
 			if (!Handle.IsValid()) return true;
+			if (!Server) Signal(TEXT("ready"));
 			if (Server)
 			{
 				Target->SetNumericAttributeBase(UAttributeSet_PlayerState::GetMaxHealthAttribute(), 100000.f);
 				Target->SetNumericAttributeBase(Health, 100000.f);
+				Target->GetOwner()->ForceNetUpdate();
 				Target->GetGameplayAttributeValueChangeDelegate(Health).AddSPLambda(this, [this](const FOnAttributeChangeData& Change)
 				{
 					if (Change.NewValue < Change.OldValue) ++Drops;
@@ -143,10 +164,12 @@ struct FRun : TSharedFromThis<FRun>
 				const auto Key = Ability->GetCurrentActivationInfo().GetActivationPredictionKey();
 				if (!Key.IsValidKey() || Key == PreviousKey || !Received(TEXT("key"), Key.Current))
 					return Finish(TEXT("activation prediction key mismatch"));
+				if (Natural && !Hero->WeaponComp->bIsDoingWeaponTrace) return true;
+				if (Natural) UE_LOG(LogTemp, Display, TEXT("COMBATNET notify swing=%d"), Swing);
 				PreviousKey = Key;
-				Hero->BeginHitWindow(Hero);
+				if (!Natural) Hero->BeginHitWindow(Hero);
 				Hero->ReportHitToServer(Hit);
-				Hero->EndHitWindow(Hero);
+				if (!Natural) Hero->EndHitWindow(Hero);
 			}
 			else
 			{
@@ -155,6 +178,8 @@ struct FRun : TSharedFromThis<FRun>
 				if (!Ability) return Finish(TEXT("missing attack instance"));
 				const auto Key = Ability->GetCurrentActivationInfo().GetActivationPredictionKey();
 				if (!Key.IsValidKey() || Key == PreviousKey) return Finish(TEXT("expected fresh prediction key"));
+				if (Natural && !Hero->WeaponComp->bIsDoingWeaponTrace) return true;
+				if (Natural) UE_LOG(LogTemp, Display, TEXT("COMBATNET notify swing=%d"), Swing);
 				PreviousKey = Key;
 				Listener = ASC->AbilityTargetDataSetDelegate(Handle, Key).AddSPLambda(this,
 					[this](const FGameplayAbilityTargetDataHandle&, FGameplayTag Tag)
@@ -164,11 +189,10 @@ struct FRun : TSharedFromThis<FRun>
 				// Exclude natural sweeps so only the injected hits can damage the host.
 				Victim->GetCharacterMovement()->DisableMovement();
 				Victim->SetActorEnableCollision(false);
-				Hero->BeginHitWindow(Hero);
+				if (!Natural) Hero->BeginHitWindow(Hero);
 				Victim->Tags.AddUnique(TEXT("Enemy"));
 				Victim->SetActorLocation(Hero->GetActorLocation() - Hero->GetActorForwardVector() * 115.f,
 					false, nullptr, ETeleportType::TeleportPhysics);
-				ASC->AddLooseGameplayTag(FComboGameplayTag::TAG_LightAttackWindow);
 				if (!Hero->ValidateReceivedHit(Hit)) return Finish(TEXT("fixture failed server validation"));
 				if (Swing == 1)
 				{
@@ -194,8 +218,7 @@ struct FRun : TSharedFromThis<FRun>
 				if (Drops != Swing || HP() >= Before || HP() <= 0) return Finish(TEXT("wrong authoritative damage"));
 				After = HP();
 				if (Swing == 2) Hero->HandleTraceHitCombined(Hit);
-				Hero->EndHitWindow(Hero);
-				ASC->RemoveLooseGameplayTag(FComboGameplayTag::TAG_LightAttackWindow);
+				if (!Natural) Hero->EndHitWindow(Hero);
 				Victim->Tags.Remove(TEXT("Enemy"));
 				Settled = true;
 			}

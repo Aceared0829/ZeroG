@@ -6,6 +6,8 @@ mkdir -p Saved/CombatAudit
 out=$(mktemp -d "$PWD/Saved/CombatAudit/network-XXXXXX")
 echo "$out"
 port=${COMBAT_TEST_PORT:-17983}
+extra=()
+if [[ ${1:-} == natural ]]; then extra+=(-CombatNaturalWindow); fi
 pids=()
 cleanup() {
     for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done
@@ -16,8 +18,8 @@ launch() {
     local role=$1 url=$2
     shift 2
     timeout -k 8s 240s "$UE_ROOT/Engine/Binaries/Linux/UnrealEditor-Cmd" "$PWD/ZeroG.uproject" "$url" \
-        -game -NullRHI -nosound -NoSplash -NoSaveConfig -unattended -nop4 -NoLiveCoding -NoSteam \
-        -multihome=127.0.0.1 -CombatNetDir="$out" -ExecCmds="t.MaxFPS 60,ZeroG.TestCombatNetwork" \
+        -game "${extra[@]}" -NullRHI -nosound -NoSplash -NoSaveConfig -unattended -nop4 -NoLiveCoding -NoSteam \
+        -LogCmds="LogZeroGCombo Verbose" -multihome=127.0.0.1 -CombatNetDir="$out" -ExecCmds="t.MaxFPS 60,ZeroG.TestCombatNetwork" \
         -ModelContextProtocolPort=$((port+1+${#pids[@]})) -abslog="$out/$role.log" "$@" >"$out/$role.out" 2>&1 &
     pids+=("$!")
 }
@@ -40,3 +42,4 @@ for role in server player; do
         grep -q "COMBATNET swing=$swing replicated=" "$out/player.log"
     done
 done
+grep -q 'Duplicate TargetData hit key=' "$out/server.log"
