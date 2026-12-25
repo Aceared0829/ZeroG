@@ -23,6 +23,7 @@
 #include "ZeroG/Gameplay/Interface/AttackMeshCompInterface.h"
 
 #include "ZeroG/Gameplay/Data/SwordQiSettings.h"
+#include "ZeroG/Gameplay/Components/WeaponAttackContribution.h"
 #include "ZeroGCharacter.generated.h"
 
 class UAttributeSet_AttackProperty;
@@ -180,10 +181,8 @@ private:
 	FAttributeSet_PlayerStateBaseValueRecord AttributeSetBaseValueRecord;
 
 	TWeakObjectPtr<UAbilitySystemComponent> InitializedAttributeAbilitySystem;
-	TWeakObjectPtr<UAbilitySystemComponent> WeaponAttackAbilitySystem;
-	float AppliedWeaponAttack = 0.0f;
+	FWeaponAttackContribution WeaponAttack;
 
-	void RemoveWeaponAttackContribution();
 
 #if WITH_DEV_AUTOMATION_TESTS
 	friend class FZeroGWeaponAttackContributionTest;

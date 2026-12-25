@@ -111,7 +111,7 @@ void AZeroGCharacter::BeginPlay()
 void AZeroGCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	HitSoundPreloadHandle.Reset();
-	RemoveWeaponAttackContribution();
+	WeaponAttack.Reset();
 	Super::EndPlay(EndPlayReason);
 }
 
@@ -226,7 +226,7 @@ void AZeroGCharacter::UnPossessed()
 {
 	HandleJumpReleased();
 	if (TraversalComp) TraversalComp->CancelTraversal();
-	RemoveWeaponAttackContribution();
+	WeaponAttack.Reset();
 	Super::UnPossessed();
 }
 
@@ -236,7 +236,7 @@ void AZeroGCharacter::InitAbilityActorInformation()
 	AZeroGPlayerState* PS = GetPlayerState<AZeroGPlayerState>();
 	if (!IsValid(PS))
 	{
-		RemoveWeaponAttackContribution();
+		WeaponAttack.Reset();
 		UE_LOG(LogTemp, Warning, TEXT("AZeroGCharacter::PossessedBy PlayerState is null"));
 		return;
 	}
@@ -244,15 +244,15 @@ void AZeroGCharacter::InitAbilityActorInformation()
 	UAbilitySystemComponent* ASC = PS->AbilitySystemComponent;
 	if (!IsValid(ASC))
 	{
-		RemoveWeaponAttackContribution();
+		WeaponAttack.Reset();
 		UE_LOG(LogTemp, Warning, TEXT("AZeroGCharacter::PossessedBy AbilitySystemComponent is null"));
 		return;
 	}
 	// 同一 PlayerState 换 Avatar 时先结清旧角色的武器贡献，避免它延迟结束时扣减新角色的攻击。
 	AZeroGCharacter* PreviousAvatar = Cast<AZeroGCharacter>(ASC->GetAvatarActor());
-	if (IsValid(PreviousAvatar) && PreviousAvatar != this && PreviousAvatar->WeaponAttackAbilitySystem.Get() == ASC)
+	if (IsValid(PreviousAvatar) && PreviousAvatar != this && PreviousAvatar->WeaponAttack.IsAppliedTo(ASC))
 	{
-		PreviousAvatar->RemoveWeaponAttackContribution();
+		PreviousAvatar->WeaponAttack.Reset();
 	}
 	ASC->InitAbilityActorInfo(PS, this);
 	K2_OnAfterInitAbilityActorInfo();
@@ -270,7 +270,7 @@ void AZeroGCharacter::OnAfterInitAbilityActorInfo()
 	const AZeroGPlayerState* PS = GetPlayerState<AZeroGPlayerState>();
 	if (!IsValid(PS) || !IsValid(PS->AbilitySystemComponent) || !IsValid(PS->AttributeSet_PlayerState))
 	{
-		RemoveWeaponAttackContribution();
+		WeaponAttack.Reset();
 		UE_LOG(LogAbilitySystemComponent, Warning, TEXT("玩家属性初始化跳过：PlayerState、ASC 或属性集无效。"));
 		return;
 	}
@@ -278,7 +278,7 @@ void AZeroGCharacter::OnAfterInitAbilityActorInfo()
 	// 重复 possession 或 ActorInfo 刷新不能清掉同一 ASC 已获得的基础成长。
 	if (InitializedAttributeAbilitySystem.Get() != PS->AbilitySystemComponent)
 	{
-		RemoveWeaponAttackContribution();
+		WeaponAttack.Reset();
 		if (!IsValid(DefaultAttributeSetDataAsset))
 		{
 			UE_LOG(LogTemp, Warning, TEXT("玩家属性初始化跳过：未配置默认属性资产。"));
@@ -750,45 +750,7 @@ void AZeroGCharacter::HandleWeaponChanged()
 
 void AZeroGCharacter::OnUpdateWeapon()
 {
-	UAbilitySystemComponent* ASC = GetAbilitySystemComponent();
-	if (WeaponAttackAbilitySystem.Get() != ASC)
-	{
-		RemoveWeaponAttackContribution();
-	}
-	const FGameplayAttribute AttackAttribute = UAttributeSet_PlayerState::GetAttackAttribute();
-	if (!IsValid(ASC) || !ASC->HasAttributeSetForAttribute(AttackAttribute))
-	{
-		return;
-	}
-	if (ASC->GetAvatarActor() && ASC->GetAvatarActor() != this)
-	{
-		RemoveWeaponAttackContribution();
-		return;
-	}
-
-	const AWeapon* CurrentWeapon = IsValid(WeaponComp) ? WeaponComp->CurrentWeapon.Get() : nullptr;
-	const float NewWeaponAttack = IsValid(CurrentWeapon) ? CurrentWeapon->GetDamage() : 0.0f;
-	const float AttackDelta = NewWeaponAttack - AppliedWeaponAttack;
-	WeaponAttackAbilitySystem = ASC;
-	AppliedWeaponAttack = NewWeaponAttack;
-	if (AttackDelta != 0.0f)
-	{
-		// 只修改基础值中的武器差额，不能把持续 GE 已计算过的 CurrentValue 再写回基础值。
-		ASC->SetNumericAttributeBase(AttackAttribute, ASC->GetNumericAttributeBase(AttackAttribute) + AttackDelta);
-	}
-}
-
-void AZeroGCharacter::RemoveWeaponAttackContribution()
-{
-	UAbilitySystemComponent* PreviousASC = WeaponAttackAbilitySystem.Get();
-	const float PreviousWeaponAttack = AppliedWeaponAttack;
-	WeaponAttackAbilitySystem.Reset();
-	AppliedWeaponAttack = 0.0f;
-	const FGameplayAttribute AttackAttribute = UAttributeSet_PlayerState::GetAttackAttribute();
-	if (IsValid(PreviousASC) && PreviousWeaponAttack != 0.0f && PreviousASC->HasAttributeSetForAttribute(AttackAttribute))
-	{
-		PreviousASC->SetNumericAttributeBase(AttackAttribute, PreviousASC->GetNumericAttributeBase(AttackAttribute) - PreviousWeaponAttack);
-	}
+	WeaponAttack.Update(*this, GetAbilitySystemComponent(), IsValid(WeaponComp) ? WeaponComp->CurrentWeapon.Get() : nullptr);
 }
 
 UAbilitySystemComponent* AZeroGCharacter::GetAbilitySystemComponent() const
