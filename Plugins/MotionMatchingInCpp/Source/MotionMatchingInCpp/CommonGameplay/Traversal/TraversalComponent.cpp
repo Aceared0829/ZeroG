@@ -472,9 +472,22 @@ void UTraversalComponent::MulticastTraversal_Implementation(uint32 RequestId, co
 		if (PendingPrediction != RequestId) return;
 		PendingPrediction = 0;
 		if (!bIsDoingTraversalAction || ActionId != RequestId) return;
-		if (TraversalResult.ChosenMontage == Result.ChosenMontage &&
-			TraversalResult.HitComponent == Result.HitComponent)
+		UAnimInstance* Anim = IsValid(CharacterProperties.Mesh) ? CharacterProperties.Mesh->GetAnimInstance() : nullptr;
+		UAnimMontage* Montage = Result.ChosenMontage;
+		if (Anim && IsValid(Montage) && TraversalResult.ChosenMontage == Montage &&
+			TraversalResult.HitComponent == Result.HitComponent && Anim->Montage_IsActive(Montage))
 		{
+			// 保留预测期间已经播放的时间，按服务端起点和速率校正进度。
+			if (!FMath::IsNearlyEqual(TraversalResult.StartTime, Result.StartTime) ||
+				!FMath::IsNearlyEqual(TraversalResult.PlayRate, Result.PlayRate))
+			{
+				const double Elapsed = TraversalResult.PlayRate > 0.0
+					? FMath::Max(0.0, (Anim->Montage_GetPosition(Montage) - TraversalResult.StartTime) / TraversalResult.PlayRate)
+					: 0.0;
+				const double Position = Result.StartTime + Elapsed * Result.PlayRate;
+				Anim->Montage_SetPlayRate(Montage, Result.PlayRate);
+				Anim->Montage_SetPosition(Montage, FMath::Clamp(Position, 0.0, double(Montage->GetPlayLength())));
+			}
 			TraversalResult = Result;
 			SetWarpTargets();
 			return;
