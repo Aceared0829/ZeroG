@@ -93,25 +93,15 @@ void AZeroGCharacter::BeginPlay()
 	Super::BeginPlay();
 	if (GetNetMode() != NM_DedicatedServer)
 	{
-		TArray<FSoftObjectPath> Sounds;
-		for (const auto& Pair : HitSoundMap)
-		{
-			if (!Pair.Value.IsNull())
-			{
-				Sounds.AddUnique(Pair.Value.ToSoftObjectPath());
-			}
-		}
-		if (!Sounds.IsEmpty())
-		{
-			HitSoundPreloadHandle = UAssetManager::GetStreamableManager().RequestAsyncLoad(MoveTemp(Sounds));
-		}
+		HitFeedback.Preload(HitSoundMap);
 	}
 }
 
 void AZeroGCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
-	HitSoundPreloadHandle.Reset();
+	HitFeedback.Reset();
 	WeaponAttack.Reset();
+	AttackStutter.Cancel(*this);
 	Super::EndPlay(EndPlayReason);
 }
 
@@ -300,72 +290,14 @@ void AZeroGCharacter::OnAfterInitAbilityActorInfo()
 
 void AZeroGCharacter::PlayHitSound(const FHitResult& HitResult)
 {
-	AActor* HitActor = HitResult.GetActor();
-	if (!HitActor || HitActor->ActorHasTag(FName("NoStutter")))
-	{
-		UE_LOG(LogTemp, Verbose, TEXT("PlayHitSound: HitActor is null or has NoStutter tag, skipping hit sound"));
-		return;
-	}
-
 	const AWeapon* CurrentWeapon = WeaponComp ? WeaponComp->CurrentWeapon : nullptr;
 	const EWeaponType CurrentWeaponType = CurrentWeapon ? CurrentWeapon->KongFuData.WeaponType : EWeaponType::None;
-	USoundCue* HitPounderSound = nullptr;
-	if (const TSoftObjectPtr<USoundCue>* Found = HitSoundMap.Find(CurrentWeaponType))
-	{
-		HitPounderSound = Found->Get();
-	}
-	if (!HitPounderSound)
-	{
-		UE_LOG(LogTemp, Warning, TEXT("PlayHitSound: No hit sound found for weapon type %d"), (int32)CurrentWeaponType);
-		return;
-	}
-
-	UGameplayStatics::PlaySoundAtLocation(GetWorld(), HitPounderSound, HitResult.ImpactPoint);
+	HitFeedback.PlaySound(*this, HitResult, CurrentWeaponType, HitSoundMap);
 }
 
 void AZeroGCharacter::AttackPlayStutter(const FHitResult& HitResult)
 {
-	USkeletalMeshComponent* CharacterMesh = GetMesh();
-	if (!CharacterMesh)
-	{
-		UE_LOG(LogTemp, Warning, TEXT("AttackPlayStutter: Mesh is null"));
-		return;
-	}
-
-	UAnimInstance* AnimInstance = CharacterMesh->GetAnimInstance();
-	if (!AnimInstance)
-	{
-		UE_LOG(LogTemp, Warning, TEXT("AttackPlayStutter: AnimInstance is null"));
-		return;
-	}
-
-	AActor* HitActor = HitResult.GetActor();
-	if (HitActor && HitActor->ActorHasTag(FName("NoStutter")))
-	{
-		UE_LOG(LogTemp, Verbose, TEXT("AttackPlayStutter: HitActor has NoStutter tag, skipping stutter"));
-		return;
-	}
-
-	// ★ 若已处于卡刀状态，避免多次命中重复重置计时器导致动画永久卡顿
-	if (GetWorldTimerManager().IsTimerActive(StutterTimerHandle))
-	{
-		UE_LOG(LogTemp, Verbose, TEXT("AttackPlayStutter: already in stutter, skipping"));
-		return;
-	}
-
-	UE_LOG(LogTemp, Verbose, TEXT("AttackPlayStutter: apply stutter"));
-	AnimInstance->Montage_SetPlayRate(AnimInstance->GetCurrentActiveMontage(),
-	                                  AttackStutterSettings.MontageStutterPlayRate);
-
-	auto ReturnMontagePlayRate = [AnimInstance, this]()
-	{
-		UE_LOG(LogTemp, Verbose, TEXT("AttackPlayStutter: restore play rate"));
-		AnimInstance->Montage_SetPlayRate(AnimInstance->GetCurrentActiveMontage(),
-		                                  AttackStutterSettings.MontagePlayRateInit);
-	};
-
-	GetWorldTimerManager().SetTimer(StutterTimerHandle, ReturnMontagePlayRate,
-	                                AttackStutterSettings.MontageStutterDuration, false);
+	AttackStutter.Apply(*this, HitResult, AttackStutterSettings);
 }
 
 bool AZeroGCharacter::CanActorBeDamaged_Implementation(const FHitResult& HitResult) const
@@ -478,7 +410,7 @@ bool AZeroGCharacter::ApplyAttackDamage(const FHitResult& HitResult,
 
 	if (HasAuthority() && Target != this)
 	{
-		PlayConfirmedHitCameraShake();
+		HitFeedback.Shake(GetController(), HitCameraShakeClass, HitCameraShakeScale);
 	}
 	return true;
 }
@@ -522,24 +454,6 @@ bool AZeroGCharacter::ApplySwordQiHit(const FHitResult& HitResult, const FGamepl
 	const AActor* Target = HitResult.GetActor();
 	return HasAuthority() && Damage.IsValid() && IsValid(Target) && Target->ActorHasTag(TEXT("Enemy")) &&
 		ApplyAttackDamage(HitResult, &Damage, HitTargets);
-}
-
-void AZeroGCharacter::PlayConfirmedHitCameraShake()
-{
-	APlayerController* Player = Cast<APlayerController>(GetController());
-	if (!Player || !HitCameraShakeClass || HitCameraShakeScale <= 0.f)
-	{
-		return;
-	}
-
-	// 一次横扫可能同时命中多个敌人，合并相邻反馈，不影响伤害结算。
-	const double Now = GetWorld()->GetTimeSeconds();
-	if (Now < NextHitCameraShakeTime)
-	{
-		return;
-	}
-	NextHitCameraShakeTime = Now + 0.06;
-	Player->ClientStartCameraShake(HitCameraShakeClass, HitCameraShakeScale);
 }
 
 void AZeroGCharacter::HandleTraceHitCombined(const FHitResult& HitResult)

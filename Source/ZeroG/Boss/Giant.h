@@ -11,6 +11,7 @@
 
 #include "MotionMatchingInCpp/CommonGameplay/Player/CharacterBase.h"
 
+#include "ZeroG/Gameplay/Helpers/AttackStutter.h"
 #include "ZeroG/Gameplay/Data/MontageData.h"
 #include "ZeroG/Gameplay/Data/kongFuData.h"
 #include "ZeroG/Gameplay/Interface/AttackSystemInterface.h"
@@ -85,7 +86,8 @@ public:
 	// 不要主动调用它，调试时候用了一下
 	UFUNCTION(BlueprintCallable, Category = "Combo|Settings")
 	void AttackPlayStutter(const FHitResult& HitResult);
-	FTimerHandle StutterTimerHandle;
+	FAttackStutter AttackStutter;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Combo|Settings")
 	TSubclassOf<UGameplayEffect> ActorBeDamagedGEClass;

@@ -12,6 +12,7 @@
 #include "MotionMatchingInCpp/CommonGameplay/Player/PlayerCharacter.h"
 
 #include "ZeroG/Gameplay/Data/DataAsset_AttributeSet_PlayerState.h"
+#include "ZeroG/Gameplay/Helpers/AttackStutter.h"
 #include "ZeroG/Gameplay/Data/MontageData.h"
 #include "ZeroG/Gameplay/Data/kongFuData.h"
 #include "ZeroG/Gameplay/Interface/AttackSystemInterface.h"
@@ -24,6 +25,7 @@
 
 #include "ZeroG/Gameplay/Data/SwordQiSettings.h"
 #include "ZeroG/Gameplay/Components/WeaponAttackContribution.h"
+#include "ZeroG/Gameplay/Helpers/HitFeedback.h"
 #include "ZeroGCharacter.generated.h"
 
 class UAttributeSet_AttackProperty;
@@ -41,7 +43,6 @@ class UGameplayAbility;
 class UGameplayEffect;
 class UHitDetectionComponent;
 class USoundCue;
-struct FStreamableHandle;
 class UCameraShakeBase;
 struct FGameplayAbilityTargetDataHandle;
 
@@ -99,7 +100,7 @@ public:
 	// 不要主动调用它，调试时候用了一下
 	UFUNCTION(BlueprintCallable, Category = "Combo|Settings")
 	void AttackPlayStutter(const FHitResult& HitResult);
-	FTimerHandle StutterTimerHandle;
+	FAttackStutter AttackStutter;
 
 	/**
 	 * 命中视觉特效（飙血/Niagara）。
@@ -166,13 +167,11 @@ private:
 	UFUNCTION()
 	void HandleWeaponChanged();
 
-	TSharedPtr<FStreamableHandle> HitSoundPreloadHandle;
-	void PlayConfirmedHitCameraShake();
+	FHitFeedback HitFeedback;
 	bool ApplyAttackDamage(const FHitResult& HitResult, const FGameplayEffectSpecHandle* OutgoingDamage,
 		TSharedPtr<FSwordQiHitTargets> HitTargets);
 	TSharedPtr<FSwordQiHitTargets> SwordQiHitTargets;
 	TWeakObjectPtr<ASwordQiProjectile> ActiveSwordQi;
-	double NextHitCameraShakeTime = 0.0;
 
 	UPROPERTY(EditAnywhere,BlueprintReadWrite,Category="Abilities|Attribute", meta=(AllowPrivateAccess=true))
 	TObjectPtr<UDataAsset_AttributeSet_PlayerState> DefaultAttributeSetDataAsset;

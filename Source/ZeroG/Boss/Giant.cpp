@@ -173,41 +173,15 @@ void AGiant::PlayHitSound(const FHitResult& HitResult)
 	UGameplayStatics::PlaySoundAtLocation(GetWorld(), HitPounderSound, HitResult.ImpactPoint);
 }
 
+void AGiant::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	AttackStutter.Cancel(*this);
+	Super::EndPlay(EndPlayReason);
+}
+
 void AGiant::AttackPlayStutter(const FHitResult& HitResult)
 {
-	USkeletalMeshComponent* CharacterMesh = GetMesh();
-	if (!CharacterMesh)
-	{
-		UE_LOG(LogTemp, Warning, TEXT("AttackPlayStutter: Mesh is null"));
-		return;
-	}
-
-	UAnimInstance* AnimInstance = CharacterMesh->GetAnimInstance();
-	if (!AnimInstance)
-	{
-		UE_LOG(LogTemp, Warning, TEXT("AttackPlayStutter: AnimInstance is null"));
-		return;
-	}
-
-	AActor* HitActor = HitResult.GetActor();
-	if (HitActor && HitActor->ActorHasTag(FName("NoStutter")))
-	{
-		UE_LOG(LogTemp, Verbose, TEXT("AttackPlayStutter: HitActor has NoStutter tag, skipping stutter"));
-		return;
-	}
-
-	AnimInstance->Montage_SetPlayRate(AnimInstance->GetCurrentActiveMontage(),
-	                                  AttackStutterSettings.MontageStutterPlayRate);
-
-	auto ReturnMontagePlayRate = [AnimInstance, this]
-	{
-		UE_LOG(LogTemp, Verbose, TEXT("AttackPlayStutter: restore play rate"));
-		AnimInstance->Montage_SetPlayRate(AnimInstance->GetCurrentActiveMontage(),
-		                                  AttackStutterSettings.MontagePlayRateInit);
-	};
-
-	GetWorldTimerManager().SetTimer(StutterTimerHandle, ReturnMontagePlayRate,
-	                                AttackStutterSettings.MontageStutterDuration, false);
+	AttackStutter.Apply(*this, HitResult, AttackStutterSettings);
 }
 
 bool AGiant::CanActorBeDamaged_Implementation(const FHitResult& HitResult) const
