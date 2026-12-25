@@ -1,6 +1,6 @@
 # ZeroG
 
-基于 Unreal Engine 5.8.2 的 C++ 动作游戏技术验证项目，主要研究 GAS 战斗、连招与武器、命中检测、角色运动和 Traversal。
+基于 Unreal Engine 5.9 的 C++ 动作游戏技术验证项目，主要研究 GAS 战斗、连招与武器、命中检测、角色运动和 Traversal。
 
 此仓库是基于完整工程提交 `a8f9e8d` 整理的独立源码快照，使用新的 Git 历史，不使用 Git LFS。**Git 仓库不包含项目或插件 Content。可编辑资源通过独立 Release 分包提供，源码和资源恢复到一起才构成完整工程；这不是可直接游玩的游戏安装包。**
 
@@ -14,7 +14,24 @@
 
 实现关系与边界见 [架构说明](Docs/ARCHITECTURE.md)。
 
-## 构建
+## UE 5.9 构建与 Rider 关联
+
+在项目根目录将 `UE_ROOT` 指向 UE 5.9 源码引擎根目录。Linux 上先运行以下命令核对引擎并构建编辑器目标。
+
+```bash
+test -f "$UE_ROOT/Engine/Build/Build.version" &&
+bash "$UE_ROOT/Engine/Build/BatchFiles/Linux/Build.sh" ZeroGEditor Linux Development -Project="$PWD/ZeroG.uproject"
+```
+
+源码引擎的注册 ID 可能因机器而异。关闭 Rider 和编辑器，检查 `~/.config/Epic/UnrealEngine/Install.ini` 中的 `[Installations]`。若本机尚未注册这套引擎，添加以下映射，将等号右侧替换为实际绝对路径。已有同名条目指向其他引擎时不要覆盖。若引擎已有不同 ID，可在本地将 `ZeroG.uproject` 的 `EngineAssociation` 改为该 ID，勿提交本机替换。随后用 Rider 打开 `ZeroG.uproject`。
+
+```ini
+01A292B9-F3BE-7BF5-AAE8-3450C43742EB=/absolute/path/to/UnrealEngine-5.9
+```
+
+运行项目需要 [UE 5.9 离线资源](Docs/CombatRuntime.md)。恢复旧玩家蓝图后先执行[跑酷组件迁移](Docs/Traversal.md)，避免重复创建组件。下方 5.8.2 的资源与验证记录仅适用于历史快照。
+
+## 历史构建（UE 5.8.2）
 
 环境：Windows、Unreal Engine 5.8.2，以及该引擎支持的 Visual Studio C++ 工具链和 Windows SDK。将 `UE_ROOT` 环境变量指向引擎安装根目录，即包含 `Engine` 的目录。
 
