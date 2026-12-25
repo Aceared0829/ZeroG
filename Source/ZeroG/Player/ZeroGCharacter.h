@@ -25,6 +25,7 @@ class UAttackBoxComponent;
 class UMotionWarpingComponent;
 class UWeaponComponent;
 class UComboComponent;
+class UTraversalComponent;
 class ASwordQiProjectile;
 class UInputAction;
 class UAttributeSet_PlayerState;
@@ -53,6 +54,9 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite,Replicated, Category="Abilities|Combo")
 	TObjectPtr<UComboComponent> ComboComp;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Traversal")
+	TObjectPtr<UTraversalComponent> TraversalComp;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Replicated, Category="Abilities|Combo|Weapon")
 	TObjectPtr<UWeaponComponent> WeaponComp;

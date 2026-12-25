@@ -71,6 +71,16 @@ static void Run(UWorld* World)
 			FPlatformMisc::RequestExit(false);
 			return false;
 		}
+		if (Frame == 0)
+		{
+			TInlineComponentArray<UTraversalComponent*> Components(Hero);
+			if (Components.Num() != 1 || Components[0] != Hero->TraversalComp ||
+				Components[0]->CreationMethod != EComponentCreationMethod::Native || !Components[0]->GetIsReplicated())
+			{
+				UE_LOG(LogTemp, Error, TEXT("TRTEST expected one replicated native traversal component"));
+				Failed = true;
+			}
+		}
 		const FScenario& Trial = Cases[Index];
 		const FVector Origin(0, Index * 1000., 5000.);
 		auto* Movement = Hero->GetCharacterMovement();

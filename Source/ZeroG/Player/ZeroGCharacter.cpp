@@ -52,6 +52,8 @@ AZeroGCharacter::AZeroGCharacter()
 	checkf(RetargetedSkeletalMeshComp, TEXT("RetargetedSkeletalMeshComp"));
 	RetargetedSkeletalMeshComp->SetupAttachment(GetMesh());
 	
+	TraversalComp = CreateDefaultSubobject<UTraversalComponent>(TEXT("TraversalComp"));
+
 	ComboComp = CreateDefaultSubobject<UComboComponent>(TEXT("ComboComponent"));
 	checkf(ComboComp, TEXT("ComboComponent"));
 	ComboComp->SetIsReplicated(true);
@@ -71,7 +73,6 @@ AZeroGCharacter::AZeroGCharacter()
 void AZeroGCharacter::PostInitializeComponents() 
 {
 	Super::PostInitializeComponents();
-	if (auto* Traversal = FindComponentByClass<UTraversalComponent>()) Traversal->SetIsReplicated(true);
 	
 	if (WeaponComp)
 	{ 
@@ -143,7 +144,7 @@ void AZeroGCharacter::PawnClientRestart()
 	Super::PawnClientRestart();
 	bJumpHeld = false;
 	UEnhancedInputComponent* Input = Cast<UEnhancedInputComponent>(InputComponent);
-	if (!Input || !TraversalJumpAction || !FindComponentByClass<UTraversalComponent>()) return;
+	if (!Input || !TraversalJumpAction || !TraversalComp) return;
 
 	// PawnClientRestart binds blueprint delegates after SetupPlayerInputComponent.
 	// Replace only this pawn's jump bindings, including those in older offline packs.
@@ -164,10 +165,9 @@ void AZeroGCharacter::HandleJumpStarted()
 {
 	bJumpHeld = true;
 	JumpStartedFrame = GFrameCounter;
-	auto* Traversal = FindComponentByClass<UTraversalComponent>();
-	if (Traversal)
+	if (TraversalComp)
 	{
-		const auto Status = Traversal->TryStartTraversal(Traversal->BuildTraversalCheckInputs());
+		const auto Status = TraversalComp->TryStartTraversal(TraversalComp->BuildTraversalCheckInputs());
 		if (Status == ETraversalAttempt::Started || Status == ETraversalAttempt::Busy) return;
 	}
 	Jump();
@@ -176,9 +176,9 @@ void AZeroGCharacter::HandleJumpStarted()
 void AZeroGCharacter::HandleJumpHeld()
 {
 	if (!bJumpHeld || GFrameCounter == JumpStartedFrame) return;
-	if (auto* Traversal = FindComponentByClass<UTraversalComponent>(); Traversal && !Traversal->bIsDoingTraversalAction)
+	if (TraversalComp && !TraversalComp->bIsDoingTraversalAction)
 	{
-		Traversal->TryStartTraversal(Traversal->BuildTraversalCheckInputs());
+		TraversalComp->TryStartTraversal(TraversalComp->BuildTraversalCheckInputs());
 	}
 }
 
@@ -225,7 +225,7 @@ void AZeroGCharacter::OnRep_PlayerState()
 void AZeroGCharacter::UnPossessed()
 {
 	HandleJumpReleased();
-	if (auto* Traversal = FindComponentByClass<UTraversalComponent>()) Traversal->CancelTraversal();
+	if (TraversalComp) TraversalComp->CancelTraversal();
 	RemoveWeaponAttackContribution();
 	Super::UnPossessed();
 }

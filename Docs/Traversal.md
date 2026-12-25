@@ -1,6 +1,12 @@
 # 玩家跑酷运行时和验证
 
-本说明对应 UE 5.9 Linux 与 `ContentPacks/manifest.local.json`。玩家蓝图和动画资产通过本地离线分包交付。只更新源码时，旧玩家蓝图仍可能包含旧组件。插件示例 SandboxCharacter_CMC 仍引用旧蓝图，不能直接删除这些共享资产。
+本说明对应 UE 5.9 Linux 与 `ContentPacks/manifest.local.json`。玩家蓝图和动画资产通过本地离线分包交付。AZeroGCharacter 在构造函数中创建唯一的 TraversalComp。恢复旧分包后，先编译 ZeroGEditor，再从项目根目录运行以下命令移除玩家蓝图的旧 Traversal 组件。若组件参数不同，脚本会停止并报告差异。
+
+```bash
+"$UE_ROOT/Engine/Binaries/Linux/UnrealEditor" "$PWD/ZeroG.uproject" -unattended -nullrhi -nosound -nop4 -EnablePlugins=PythonScriptPlugin -run=pythonscript -script="$PWD/Scripts/MigrateTraversal.py"
+```
+
+插件示例 SandboxCharacter_CMC 仍引用旧蓝图，不能直接删除这些共享资产。
 
 ## 输入和判定
 
