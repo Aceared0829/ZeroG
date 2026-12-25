@@ -157,17 +157,18 @@ struct FRun : TSharedFromThis<FRun>
 		{
 			if (!Server)
 			{
-				if (!Received(TEXT("report"))) return true;
+				if (!Natural && !Received(TEXT("report"))) return true;
 				if (!Spec->IsActive()) return Finish(TEXT("client attack ended before report"));
 				auto* Ability = Spec->GetPrimaryInstance();
 				if (!Ability) return Finish(TEXT("missing predicted instance"));
 				const auto Key = Ability->GetCurrentActivationInfo().GetActivationPredictionKey();
-				if (!Key.IsValidKey() || Key == PreviousKey || !Received(TEXT("key"), Key.Current))
+				if (!Key.IsValidKey() || Key == PreviousKey || (!Natural && !Received(TEXT("key"), Key.Current)))
 					return Finish(TEXT("activation prediction key mismatch"));
 				if (Natural && !Hero->WeaponComp->bIsDoingWeaponTrace) return true;
 				if (Natural) UE_LOG(LogTemp, Display, TEXT("COMBATNET notify swing=%d"), Swing);
 				PreviousKey = Key;
 				if (!Natural) Hero->BeginHitWindow(Hero);
+				UE_LOG(LogTemp, Display, TEXT("COMBATNET send swing=%d activation=%d"), Swing, Key.Current);
 				Hero->ReportHitToServer(Hit);
 				if (!Natural) Hero->EndHitWindow(Hero);
 			}
@@ -201,8 +202,11 @@ struct FRun : TSharedFromThis<FRun>
 				}
 				UE_LOG(LogTemp, Display, TEXT("COMBATNET swing=%d activation=%d first=%s"), Swing,
 					Key.Current, Swing == 1 ? TEXT("local") : TEXT("TargetData"));
-				Signal(TEXT("key"), Key.Current);
-				Signal(TEXT("report"));
+				if (!Natural)
+				{
+					Signal(TEXT("key"), Key.Current);
+					Signal(TEXT("report"));
+				}
 			}
 			Sent = true;
 			return true;

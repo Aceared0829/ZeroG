@@ -42,4 +42,11 @@ for role in server player; do
         grep -q "COMBATNET swing=$swing replicated=" "$out/player.log"
     done
 done
-grep -q 'Duplicate TargetData hit key=' "$out/server.log"
+for swing in 1 2; do
+    key=$(sed -n "s/.*COMBATNET swing=$swing activation=\([0-9]*\) first=.*/\1/p" "$out/server.log")
+    [[ "$key" =~ ^[1-9][0-9]*$ ]]
+    grep -Eq "COMBATNET send swing=$swing activation=$key([^0-9]|$)" "$out/player.log"
+    if [[ $swing == 1 ]]; then
+        grep -Eq "Duplicate TargetData hit key=$key segment=1([^0-9]|$)" "$out/server.log"
+    fi
+done
