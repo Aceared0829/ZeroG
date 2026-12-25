@@ -26,6 +26,7 @@
 #include "ZeroG/Gameplay/Data/SwordQiSettings.h"
 #include "ZeroG/Gameplay/Components/WeaponAttackContribution.h"
 #include "ZeroG/Gameplay/Helpers/HitFeedback.h"
+#include "ZeroG/Gameplay/Data/OrdinaryHitWindow.h"
 #include "ZeroGCharacter.generated.h"
 
 class UAttributeSet_AttackProperty;
@@ -123,6 +124,8 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "Combo|Settings")
 	void ActorBeDamaged(const FHitResult& HitResult);
+	void BeginHitWindow(const UObject* Source) { OrdinaryHits.Begin(Source); }
+	void EndHitWindow(const UObject* Source) { OrdinaryHits.End(Source); }
 	void ReleaseSwordQi(const FSwordQiSettings& Settings, ECollisionChannel Channel);
 	bool ApplySwordQiHit(const FHitResult& HitResult, const FGameplayEffectSpecHandle& Damage,
 		const TSharedPtr<FSwordQiHitTargets>& HitTargets);
@@ -134,7 +137,7 @@ public:
 	// ════════════════════════════════════════════════════════════
 	// PR3: TargetData 命中上报（路径 A — GAS 标准管道）
 	//   客户端命中 → ReportHitToServer → CallServerSetReplicatedTargetData
-	//   服务器   → GA::OnTargetDataReplicated → ServerProcessReceivedHit（四层校验）→ ActorBeDamaged
+	//   服务器   → GA::OnTargetDataReplicated → ServerProcessReceivedHit（攻击段、距离与窗口校验）→ ActorBeDamaged
 	// ════════════════════════════════════════════════════════════
 
 	/**
@@ -153,11 +156,12 @@ public:
 
 	/**
 	 * PR3: 服务器端由 GA 基类 OnTargetDataReplicated 回调转发到此。
-	 * 执行四层校验（距离/窗口/状态/频率）→ 通过则调 ActorBeDamaged。
+	 * 执行攻击段、距离与窗口校验→ 通过则调 ActorBeDamaged。
 	 */
-	void ServerProcessReceivedHit(const FHitResult& HitResult);
+	void ServerProcessReceivedHit(const FHitResult& HitResult, FGameplayAbilitySpecHandle Handle,
+		const FPredictionKey& Key, uint32 Segment);
 
-	/** 校验单条命中是否合法（四层校验）。返回 true 时允许结算伤害。 */
+	/** 校验单条命中是否合法（攻击段、距离与窗口校验）。返回 true 时允许结算伤害。 */
 	bool ValidateReceivedHit(const FHitResult& HitResult) const;
 
 	//用来检测范围内的敌人，进行位移调整
@@ -170,6 +174,7 @@ private:
 	FHitFeedback HitFeedback;
 	bool ApplyAttackDamage(const FHitResult& HitResult, const FGameplayEffectSpecHandle* OutgoingDamage,
 		TSharedPtr<FSwordQiHitTargets> HitTargets);
+	FOrdinaryHitWindow OrdinaryHits;
 	TSharedPtr<FSwordQiHitTargets> SwordQiHitTargets;
 	TWeakObjectPtr<ASwordQiProjectile> ActiveSwordQi;
 

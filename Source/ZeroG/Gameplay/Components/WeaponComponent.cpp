@@ -464,6 +464,11 @@ void UWeaponComponent::ReleaseSwordQi(const FSwordQiSettings& Settings)
 
 void UWeaponComponent::UpdateWeaponTraceState(bool bActive)
 {
+	if (AZeroGCharacter* Player = Cast<AZeroGCharacter>(GetOwner()))
+	{
+		if (bActive) Player->BeginHitWindow(this);
+		else Player->EndHitWindow(this);
+	}
 	bIsDoingWeaponTrace = bActive;
 	ActorsBeHit.Reset();
 	WeaponTraceFrameCounter = 0;

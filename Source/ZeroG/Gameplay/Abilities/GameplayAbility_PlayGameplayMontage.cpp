@@ -1,6 +1,7 @@
 ﻿// Fill out your copyright notice in the Description page of Project Settings.
 
 #include "GameplayAbility_PlayGameplayMontage.h"
+#include "ZeroG/Gameplay/Data/OrdinaryHitTargetData.h"
 
 #include "MontageAbilityPlayback.h"
 #include "AbilitySystemComponent.h"
@@ -163,7 +164,10 @@ void UGameplayAbility_PlayGameplayMontage::OnTargetDataReplicated(
 	}
 
 	// 消费数据（避免重复触发）— 参考 AbilityTask_WaitTargetData.cpp:582
-	ASC->ConsumeClientReplicatedTargetData(CurrentSpecHandle, CurrentActivationInfo.GetActivationPredictionKey());
+	const FGameplayAbilityTargetDataHandle Received = TargetData;
+	const FGameplayAbilitySpecHandle AttackHandle = CurrentSpecHandle;
+	const FPredictionKey AttackKey = CurrentActivationInfo.GetActivationPredictionKey();
+	ASC->ConsumeClientReplicatedTargetData(AttackHandle, AttackKey);
 
 	// 仅处理命中 channel tag（过滤其他用途的 TargetData）
 	if (ApplicationTag != FComboGameplayTag::TAG_TargetData_Hit)
@@ -178,18 +182,13 @@ void UGameplayAbility_PlayGameplayMontage::OnTargetDataReplicated(
 		return;
 	}
 
-	// 遍历 TargetData，提取每条 FHitResult 转发 Character 处理
-	// FGameplayAbilityTargetData::GetHitResult() 返回 const FHitResult*（nullptr 表示该数据非命中类型）
-	for (int32 i = 0; i < TargetData.Data.Num(); ++i)
+	for (const auto& Entry : Received.Data)
 	{
-		if (!TargetData.Data[i].IsValid())
+		if (!Entry || Entry->GetScriptStruct() != FGameplayAbilityTargetData_OrdinaryHit::StaticStruct()) continue;
+		const auto& Report = static_cast<const FGameplayAbilityTargetData_OrdinaryHit&>(*Entry);
+		if (Report.ActivationKey == AttackKey.Current)
 		{
-			continue;
-		}
-
-		if (const FHitResult* HitResultPtr = TargetData.Data[i]->GetHitResult())
-		{
-			ZeroGChar->ServerProcessReceivedHit(*HitResultPtr);
+			ZeroGChar->ServerProcessReceivedHit(Report.HitResult, AttackHandle, AttackKey, Report.Segment);
 		}
 	}
 }

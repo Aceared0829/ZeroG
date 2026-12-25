@@ -34,6 +34,7 @@
 #include "ZeroG/Gameplay/Data/ComboGameplayTags.h"
 #include "ZeroG/Gameplay/Components/AttackBoxComponent.h"
 #include "ZeroG/Gameplay/Components/ComboComponent.h"
+#include "ZeroG/Gameplay/Data/OrdinaryHitTargetData.h"
 #include "ZeroG/Gameplay/Components/HitDetectionComponent.h"
 #include "ZeroG/Gameplay/Components/WeaponComponent.h"
 #include "ZeroG/Gameplay/Data/DataAsset_AttributeSet_PlayerState.h"
@@ -366,7 +367,12 @@ bool AZeroGCharacter::CanActorBeDamaged_Implementation(const FHitResult& HitResu
 void AZeroGCharacter::ActorBeDamaged(const FHitResult& HitResult)
 {
 	const TWeakObjectPtr<ASwordQiProjectile> SwordQi = ActiveSwordQi;
-	if (ApplyAttackDamage(HitResult, nullptr, SwordQiHitTargets))
+	if (!HasAuthority()) return;
+	if (CurrentAttackSpecHandle.IsValid() && !OrdinaryHits.Targets)
+	{
+		OrdinaryHits.Targets = MakeShared<FSwordQiHitTargets>();
+	}
+	if (ApplyAttackDamage(HitResult, nullptr, OrdinaryHits.Targets) && OrdinaryHits.Targets == SwordQiHitTargets)
 	{
 		if (ASwordQiProjectile* Projectile = SwordQi.Get())
 		{
@@ -441,7 +447,8 @@ void AZeroGCharacter::ReleaseSwordQi(const FSwordQiSettings& Settings, ECollisio
 		ASwordQiProjectile::StaticClass(), Launch, this, this, ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
 	if (Projectile)
 	{
-		SwordQiHitTargets = MakeShared<FSwordQiHitTargets>();
+		if (!OrdinaryHits.Targets) OrdinaryHits.Targets = MakeShared<FSwordQiHitTargets>();
+		SwordQiHitTargets = OrdinaryHits.Targets;
 		Projectile->Initialize(Settings, Channel, MoveTemp(Spec), SwordQiHitTargets);
 		ActiveSwordQi = Projectile;
 		Projectile->FinishSpawning(Launch);
@@ -511,6 +518,7 @@ void AZeroGCharacter::SpawnHitVFX_Implementation(const FHitResult& HitResult)
 
 void AZeroGCharacter::SetCurrentAttackContext(FGameplayAbilitySpecHandle InSpecHandle, FPredictionKey InPredictionKey)
 {
+	OrdinaryHits = {};
 	SwordQiHitTargets.Reset();
 	ActiveSwordQi.Reset();
 	CurrentAttackSpecHandle = InSpecHandle;
@@ -525,6 +533,7 @@ void AZeroGCharacter::ClearCurrentAttackContext(FGameplayAbilitySpecHandle Handl
 		return;
 	}
 
+	OrdinaryHits = {};
 	SwordQiHitTargets.Reset();
 	ActiveSwordQi.Reset();
 	CurrentAttackSpecHandle = FGameplayAbilitySpecHandle();
@@ -553,7 +562,12 @@ void AZeroGCharacter::ReportHitToServer(const FHitResult& HitResult)
 	LastHitReportTime = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.f;
 
 	// 打包 HitResult 为 TargetData
-	FGameplayAbilityTargetData_SingleTargetHit* HitData = new FGameplayAbilityTargetData_SingleTargetHit(HitResult);
+	const uint32 Segment = OrdinaryHits.ActiveSegment();
+	if (!Segment || !CurrentAttackPredictionKey.IsValidKey()) return;
+	auto* HitData = new FGameplayAbilityTargetData_OrdinaryHit();
+	HitData->HitResult = HitResult;
+	HitData->Segment = Segment;
+	HitData->ActivationKey = CurrentAttackPredictionKey.Current;
 	FGameplayAbilityTargetDataHandle TargetDataHandle;
 	TargetDataHandle.Add(HitData);
 
@@ -577,7 +591,8 @@ void AZeroGCharacter::ReportHitToServer(const FHitResult& HitResult)
 		*GetNameSafe(HitResult.GetActor()), ASC->ScopedPredictionKey.Current);
 }
 
-void AZeroGCharacter::ServerProcessReceivedHit(const FHitResult& HitResult)
+void AZeroGCharacter::ServerProcessReceivedHit(const FHitResult& HitResult, FGameplayAbilitySpecHandle Handle,
+	const FPredictionKey& Key, uint32 Segment)
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(AZeroGCharacter::ServerProcessReceivedHit);
 
@@ -587,7 +602,10 @@ void AZeroGCharacter::ServerProcessReceivedHit(const FHitResult& HitResult)
 		return;
 	}
 
-	// 四层校验（距离/窗口/状态/频率）
+	if (!CurrentAttackSpecHandle.IsValid() ||
+		!Key.IsValidKey() || Handle != CurrentAttackSpecHandle || Key != CurrentAttackPredictionKey ||
+		!OrdinaryHits.Accepts(Segment)) return;
+
 	if (!ValidateReceivedHit(HitResult))
 	{
 		UE_LOG(LogTemp, Verbose, TEXT("[PR3] ServerProcessReceivedHit: validation FAILED for actor=%s"),
@@ -595,7 +613,6 @@ void AZeroGCharacter::ServerProcessReceivedHit(const FHitResult& HitResult)
 		return;
 	}
 
-	// 校验通过 → 服务器权威结算
 	ActorBeDamaged(HitResult);
 }
 
@@ -637,16 +654,7 @@ bool AZeroGCharacter::ValidateReceivedHit(const FHitResult& HitResult) const
 		return false;
 	}
 
-	// L3 目标可伤：重跑 CanActorBeDamaged（完美闪避/无敌等状态由服务器权威判定）
-	if (!CanActorBeDamaged(HitResult))
-	{
-		UE_LOG(LogTemp, Verbose, TEXT("[PR3] ValidateReceivedHit: L3 target not damageable (dodge/invincible)"));
-		return false;
-	}
-
-	// L4 频率限制已在 ReportHitToServer 客户端侧做过；服务器侧不再重复，避免误杀
-	// （服务器本地检测命中的 ActorBeDamaged 不走 ReportHitToServer，所以此处不应再限频）
-
+	// ApplyAttackDamage checks dodge once, after rejecting duplicate targets.
 	return true;
 }
 

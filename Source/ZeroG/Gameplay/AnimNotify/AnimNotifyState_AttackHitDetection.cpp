@@ -6,11 +6,16 @@
 #include "Components/SkeletalMeshComponent.h"
 
 #include "AttackNotifyHelpers.h"
+#include "ZeroG/Player/ZeroGCharacter.h"
 
 void UAnimNotifyState_AttackHitDetection::NotifyBegin(USkeletalMeshComponent* MeshComp, UAnimSequenceBase* Animation,
                                                       float TotalDuration, const FAnimNotifyEventReference& EventReference)
 {
 	Super::NotifyBegin(MeshComp, Animation, TotalDuration, EventReference);
+	if (AZeroGCharacter* Player = Cast<AZeroGCharacter>(ZeroG::AttackNotify::GetOwner(MeshComp)))
+	{
+		Player->BeginHitWindow(this);
+	}
 	if (UHitDetectionComponent* Detection = ZeroG::AttackNotify::GetDetection(MeshComp))
 	{
 		Detection->UpdateSocketLocationsByDetectionType(DetectionType);
@@ -33,6 +38,10 @@ void UAnimNotifyState_AttackHitDetection::NotifyEnd(USkeletalMeshComponent* Mesh
 	const FAnimNotifyEventReference& EventReference)
 {
 	Super::NotifyEnd(MeshComp, Animation, EventReference);
+	if (AZeroGCharacter* Player = Cast<AZeroGCharacter>(ZeroG::AttackNotify::GetOwner(MeshComp)))
+	{
+		Player->EndHitWindow(this);
+	}
 	if (UHitDetectionComponent* Detection = ZeroG::AttackNotify::GetDetection(MeshComp))
 	{
 		Detection->UpdateSocketLocationsByDetectionType(DetectionType);
