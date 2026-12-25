@@ -98,4 +98,4 @@ pwsh -File .\Scripts\Restore-ProjectContent.ps1
 
 ## 许可
 
-项目自有代码及文档采用 [MIT License](LICENSE)。保留 Epic Games 版权声明的八个样板文件不在本项目 MIT 授权范围内；引擎及第三方内容按其各自适用的授权处理。具体范围见 [第三方说明](THIRD_PARTY_NOTICES.md)。
+项目自有代码及文档采用 [MITNC-1.0](LICENSE)。此前版本已授予的许可继续按当时的条款适用。保留 Epic Games 版权声明的八个样板文件不在本项目 MITNC-1.0 授权范围内；引擎及第三方内容按其各自适用的授权处理。具体范围见 [第三方说明](THIRD_PARTY_NOTICES.md)。
