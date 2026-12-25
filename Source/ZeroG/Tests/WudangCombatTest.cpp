@@ -40,7 +40,7 @@ static void Run(UWorld* World)
 	FTSTicker::GetCoreTicker().AddTicker(TEXT("WudangCombatTest"), 0.f,
 		[WeakWorld = MakeWeakObjectPtr(World), Frame = 0, Last = FString(), Hits = TSet<FString>(), DamageCounts = TMap<FString,int32>(),
 		 bRangeTest, bChain, bSwap, Launches = TMap<FString, int32>(), Seen = TSet<TWeakObjectPtr<ASwordQiProjectile>>(), FlightShots = TSet<FString>(), WallDissolveFrames = 0, OriginalTargetLocation = FVector::ZeroVector,
-		 Failed = false, WaitFrames = 0, CaptureDir, ShotFrame = 0, ShotName = FString(), Health = TMap<TWeakObjectPtr<ATestDamageActor>, float>()](float) mutable
+		 TestTarget = TWeakObjectPtr<ATestDamageActor>(), Failed = false, WaitFrames = 0, CaptureDir, ShotFrame = 0, ShotName = FString(), Health = TMap<TWeakObjectPtr<ATestDamageActor>, float>()](float) mutable
 	{
 		UWorld* Game = WeakWorld.Get();
 		if (!Game) return false;
@@ -147,7 +147,18 @@ static void Run(UWorld* World)
 		if (Frame == 70 || (!bChain && (Frame == 290 || Frame == 490)) ||
 			(bRangeTest && (Frame == 774 || Frame == 1010)))
 		{
-			if (TActorIterator<ATestDamageActor> Target(Game); Target)
+			// Keep one fixture across teleports even if actor iteration order changes.
+			if (Frame == 70)
+			{
+				if (TActorIterator<ATestDamageActor> It(Game); It) TestTarget = *It;
+			}
+			if (!TestTarget.IsValid())
+			{
+				UE_LOG(LogTemp, Error, TEXT("WUTEST missing target frame=%d"), Frame);
+				FPlatformMisc::RequestExit(false);
+				return false;
+			}
+			if (ATestDamageActor* Target = TestTarget.Get())
 			{
 				const FRotator Facing(0, 180, 0);
 				const float StandOff = !bRangeTest ? 160.f : Frame == 774 ? 1470.f : 850.f;
@@ -164,7 +175,14 @@ static void Run(UWorld* World)
 					Hero->GetCharacterMovement()->SetMovementMode(MOVE_Falling);
 				}
 				const FVector TestPosition = Target->GetActorLocation() + FVector(StandOff, 0, Frame == 774 ? 0 : 160);
-				Hero->TeleportTo(TestPosition, Facing);
+				Hero->GetCharacterMovement()->StopMovementImmediately();
+				if (!Hero->TeleportTo(TestPosition, Facing))
+				{
+					UE_LOG(LogTemp, Error, TEXT("WUTEST teleport failed frame=%d"), Frame);
+					Failed = true;
+				}
+				UE_LOG(LogTemp, Display, TEXT("WUTEST setup frame=%d target=%s distance=%.0f"), Frame,
+					*Target->GetName(), FVector::DistXY(Hero->GetActorLocation(), Target->GetActorLocation()));
 				if (bRangeTest && Frame == 1010)
 				{
 					FActorSpawnParameters WallSpawn;
