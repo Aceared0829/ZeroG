@@ -44,38 +44,39 @@ ACharacter
 
 玩家 ASC 和属性集由 `AZeroGPlayerState` 持有，角色在 possession 或 PlayerState 复制后设置 AbilityActorInfo。GameplayAbility、ComboComponent、WeaponComponent 负责技能流程、动作选择与武器状态。
 
-动作数据由 DataAsset 和 Montage 包装对象提供，源码中仍有两套 Montage Ability 基类，不是已经完全统一的播放架构。软引用加载路径保留同步兜底，不能将整个项目概括为完全异步加载。
+动作数据由 DataAsset 和 Montage 包装对象提供，两套 Montage Ability 基类保留蓝图父类及事件签名。硬引用和软引用各自解析动作，随后调用 `FZeroGMontagePlayback` 统一提交技能、绑定任务、处理中断和解绑。新增招式优先扩展选招与开播事件，公共播放逻辑只在 `Gameplay/Abilities/MontageAbilityPlayback.h` 维护。软引用加载路径保留同步兜底，不能将整个项目概括为完全异步加载。
 
 命中检测有两条路径：
 
 - `WeaponComponent`：武器插槽及武器运动路径。
 - `HitDetectionComponent`：当前骨骼姿态的世界空间插槽链和帧间补偿，支持 Line、Box、Sphere、Capsule。
 
-命中回调进入角色的表现与伤害处理。主控客户端可通过 GAS TargetData 上报命中，服务端执行距离、攻击窗口和可受击状态检查。该实现不等于已经覆盖完整反作弊、网络回滚或所有网络时序。
+角色将音效预载和镜头震动限频交给 `FHitFeedback`。玩家与巨人使用 `FAttackStutter` 保存卡刀前的实际速率。定时器只恢复原动画实例中的同一次播放，角色结束时取消定时器。
 
-武器攻击加成按当前武器与已记录贡献的差值修改 ASC 的属性基础值，不把持续 GE 计算后的 CurrentValue 写回基础值。换 Avatar 前结清旧角色贡献，`UnPossessed`、PlayerState 丢失和 `EndPlay` 做幂等清理。
+组件访问按能力拆分。角色继承 `IWeaponCompInterface` 等接口，调用方使用 `IWeaponCompInterface::GetWeaponComponent(Owner)`，缺少该接口或组件时返回空指针。
+
+服务端本地检测和主控客户端的 GAS TargetData 上报共用目标记录。技能激活时重置上下文，按技能句柄、激活预测键和攻击段匹配上报。武器和肢体的检测窗口重叠时共享一段，全部关闭后重新开启才进入下一段。同一段中每个目标只结算一次，剑气持有发射时的记录。伤害效果应用失败时撤回预占。
+
+服务端以自身动画通知打开的检测窗口为准。连招输入窗口决定能否接招，不能代表刀刃正在接触。上报还要满足距离和可受击条件。已经关闭的段即使因网络延迟才收到报告，也不补算伤害。这里没有实现网络回滚。
+
+在项目根目录设置 UE_ROOT 后运行 `bash Scripts/Tests/CombatNetwork.sh`。监听服务器和主控客户端用两次真实轻攻击交换本地命中和上报顺序。加上 `natural` 参数时，由蒙太奇通知控制检测窗口。两种模式都注入命中结果，不测试碰撞几何。脚本核对重复上报、服务端扣血次数和客户端复制的生命值，日志位于 `Saved/CombatAudit/`。
+
+`FWeaponAttackContribution` 按当前武器与已记录贡献的差值修改 ASC 的属性基础值，不把持续 GE 计算后的 CurrentValue 写回基础值。换 Avatar 前结清旧角色贡献，`UnPossessed`、PlayerState 丢失和 `EndPlay` 做幂等清理。
 
 ## Traversal
 
-原生流程的主要顺序为：
+`AZeroGCharacter` 在构造函数中创建原生 `UTraversalComponent`，玩家蓝图继承该组件。旧分包恢复后按 [迁移说明](Traversal.md) 清理旧蓝图组件。玩家输入和战斗规则由 AZeroGCharacter 提供。插件通过 IInterface_PlayerCharacter 读取运动状态与角色准入策略。动画蓝图仍提供 PoseHistory 和交互变换，CHT_TraversalMontages 决定动作类型、蒙太奇及起播时间。
 
 ```text
-TryTraversalAction
-  障碍与前后边缘检测
-  构造 Chooser 输入并求值
-  读取最终动作类型和 Montage
-  检查对应动作的禁用标签
-  发布 TraversalResult
-  PerformTraversalAction / 复制路径
-  Warp 目标、移动状态与 Montage 播放
-  播放结束或中断时清理
+IA_Jump → PawnClientRestart 注册的 Started / Triggered
+  BuildTraversalCheckInputs → TryStartTraversal
+    EvaluateTraversal → DetectObstacle → CheckClearance → SelectMontage → TagCompare
+    BeginTraversal → Motion Warping、胶囊忽略、ASC、移动模式、Montage
+    联机请求 → 服务端重新检测 → 确认或撤销预测
+    FinishTraversal → 按动作实例释放状态
 ```
 
-动作禁用检查依赖 Chooser 的最终 ActionType，不能放在仍为 `None` 的初始结果上。回归测试调用真实 `TryTraversalAction`，而不是另写一份选择逻辑验证自身。
-
-`PlayMontageHelpers` 封装播放与终止回调。Traversal 同时涉及位移、动画、碰撞、ASC 和网络状态；现有源码及自动化测试没有证明所有动画资源、Root Motion 效果和网络分支都已验证。
-
-原完整工程中存在 Blueprint Traversal 与原生组件并存的情况。无资产快照只展示原生实现，不能核实实际输入绑定、Chooser 表结构或 Blueprint 调用方。
+选择成功不会自动发布结果。禁用动作按 Chooser 输出的最终类型检查。原蓝图调用方仍可使用 TryTraversalAction 包装入口。详见[跑酷运行时与回归测试](Traversal.md)。
 
 ## 内容契约
 

@@ -35,7 +35,7 @@ struct FComboMontagePair
 	GENERATED_BODY()
 	
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
-	EWeaponType WeaponType;
+	EWeaponType WeaponType = EWeaponType::None;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
 	FGameplayTag KongFuTypeTag;
@@ -51,7 +51,7 @@ struct FKongFuData
 
 	//这个结构体用于存储武学数据，包括武器类型和对应的标签,只能在编辑器中设置，运行时读取
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly)
-	EWeaponType WeaponType;
+	EWeaponType WeaponType = EWeaponType::None;
 
 	//这个可以随意改变，到时候可以设置一个武器所对应的武学技能是什么
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)

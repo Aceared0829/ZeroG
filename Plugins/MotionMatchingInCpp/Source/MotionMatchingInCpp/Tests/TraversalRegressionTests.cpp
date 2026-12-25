@@ -15,6 +15,7 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/Character.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
 #include "MotionMatchingInCpp/CommonGameplay/Traversal/TraversalComponent.h"
@@ -94,6 +95,21 @@ bool FTraversalChosenActionTagTest::RunTest(const FString& Parameters)
 	Traversal->CharacterProperties.Capsule = Character->GetCapsuleComponent();
 	Traversal->bTraceComplex = false;
 
+	auto* Movement = Character->GetCharacterMovement();
+	Movement->SetMovementMode(MOVE_Walking);
+	Movement->Velocity = FVector(-500, 500, 0);
+	TestEqual(TEXT("Reverse and sideways motion do not extend reach"), Traversal->BuildTraversalCheckInputs().TraceForwardDistance, 75.);
+	Movement->Velocity = FVector(250, 0, 0);
+	TestEqual(TEXT("Half speed"), Traversal->BuildTraversalCheckInputs().TraceForwardDistance, 212.5);
+	Movement->Velocity = FVector(700, 0, 0);
+	TestEqual(TEXT("Clamped sprint"), Traversal->BuildTraversalCheckInputs().TraceForwardDistance, 350.);
+	Movement->SetMovementMode(MOVE_Falling);
+	const FTraversalCheckInputs Air = Traversal->BuildTraversalCheckInputs();
+	TestEqual(TEXT("Air sweep height offset"), Air.TraceEndOffset.Z, 50.);
+	TestEqual(TEXT("Air sweep half height"), Air.TraceHalfHeight, 86.);
+	TestEqual(TEXT("Air sweep distance"), Air.TraceForwardDistance, 75.);
+	Movement->Velocity = FVector::ZeroVector;
+
 	UChooserTable* Chooser = NewObject<UChooserTable>(Traversal);
 	Chooser->OutputObjectType = UAnimMontage::StaticClass();
 	FContextObjectTypeStruct InputContext;
@@ -125,8 +141,7 @@ bool FTraversalChosenActionTagTest::RunTest(const FString& Parameters)
 	Inputs.TraceRadius = 20.0;
 	Inputs.TraceHalfHeight = 30.0;
 
-	// 原生 ACharacter 不提供 ASC；允许路径在发布选择结果后停止播放，避免本测试启动蒙太奇或改变移动模式。
-	AddExpectedMessagePlain(TEXT("PerformTraversalAction: OwnerActor does not implement AbilitySystemInterface"), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 0);
+	FTraversalCheckResult Candidate;
 	const ETraversalActionType Actions[] = { ETraversalActionType::Vault, ETraversalActionType::Mantle, ETraversalActionType::Hurdle };
 	const FName ActionTags[] = { TEXT("Vault"), TEXT("Mantle"), TEXT("Hurdle") };
 	for (int32 Index = 0; Index < UE_ARRAY_COUNT(Actions); ++Index)
@@ -137,16 +152,10 @@ bool FTraversalChosenActionTagTest::RunTest(const FString& Parameters)
 		Obstacle->GetOwner()->Tags.Reset();
 		Obstacle->ComponentTags.Reset();
 
-		bool bCheckFailed = true;
-		bool bMontageFailed = true;
-		Traversal->TryTraversalAction(Inputs, EDrawDebugTrace::None, bCheckFailed, bMontageFailed);
-		if (!TestFalse(TEXT("无禁用标签时真实追踪和 Chooser 选择通过"), bCheckFailed))
-		{
-			return false;
-		}
-		TestFalse(TEXT("有效选择不报告蒙太奇选择失败"), bMontageFailed);
-		TestEqual(TEXT("动作来自 Chooser 输出"), Traversal->GetTraversalResult().ActionType, Actions[Index]);
-		TestEqual(TEXT("选择的蒙太奇来自测试 Chooser"), Traversal->GetTraversalResult().ChosenMontage.Get(), Montage);
+		TestTrue(TEXT("Obstacle and chooser pass"), Traversal->EvaluateTraversal(Inputs, Candidate) == ETraversalAttempt::Ready);
+		TestEqual(TEXT("动作来自 Chooser 输出"), Candidate.ActionType, Actions[Index]);
+		TestEqual(TEXT("选择的蒙太奇来自测试 Chooser"), Candidate.ChosenMontage.Get(), Montage);
+		TestNull(TEXT("Selection does not publish"), Traversal->GetTraversalResult().ChosenMontage.Get());
 
 		for (const bool bUseComponentTag : { false, true })
 		{
@@ -154,8 +163,7 @@ bool FTraversalChosenActionTagTest::RunTest(const FString& Parameters)
 			Obstacle->ComponentTags.Reset();
 			TArray<FName>& Tags = bUseComponentTag ? Obstacle->ComponentTags : Obstacle->GetOwner()->Tags;
 			Tags.Add(ActionTags[Index]);
-			Traversal->TraversalResult = FTraversalCheckResult();
-			Traversal->TryTraversalAction(Inputs, EDrawDebugTrace::None, bCheckFailed, bMontageFailed);
+			const bool bCheckFailed = Traversal->EvaluateTraversal(Inputs, Candidate) == ETraversalAttempt::Banned;
 			TestTrue(FString::Printf(TEXT("%s 的%s禁用标签阻止动作"), *ActionTags[Index].ToString(), bUseComponentTag ? TEXT("组件") : TEXT("Actor")), bCheckFailed);
 			TestEqual(TEXT("禁用动作不会发布选择结果"), Traversal->GetTraversalResult().ActionType, ETraversalActionType::None);
 			TestFalse(TEXT("禁用动作不会开始跑酷"), Traversal->bIsDoingTraversalAction);
@@ -163,16 +171,38 @@ bool FTraversalChosenActionTagTest::RunTest(const FString& Parameters)
 
 		Obstacle->GetOwner()->Tags.Reset();
 		Obstacle->ComponentTags = { ActionTags[(Index + 1) % UE_ARRAY_COUNT(Actions)] };
-		Traversal->TryTraversalAction(Inputs, EDrawDebugTrace::None, bCheckFailed, bMontageFailed);
-		TestFalse(TEXT("其他动作的禁用标签不会误拦截当前动作"), bCheckFailed);
+		TestTrue(TEXT("其他动作不误拦截"), Traversal->EvaluateTraversal(Inputs, Candidate) == ETraversalAttempt::Ready);
 	}
 
 	Obstacle->GetOwner()->Tags = { TEXT("Banned") };
 	Obstacle->ComponentTags.Reset();
-	bool bCheckFailed = false;
-	bool bMontageFailed = false;
-	Traversal->TryTraversalAction(Inputs, EDrawDebugTrace::None, bCheckFailed, bMontageFailed);
-	TestTrue(TEXT("全动作禁用标签仍然阻止跑酷"), bCheckFailed);
+	TestTrue(TEXT("Banned"), Traversal->EvaluateTraversal(Inputs, Candidate) == ETraversalAttempt::Banned);
+	Obstacle->GetOwner()->Tags.Reset();
+	// Force a ledge-width failure using the same obstacle, then restore the valid fixture.
+	Traversal->MinLedgeWidth = 500;
+	AddExpectedMessagePlain(TEXT("Width check failed"), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 0);
+	TestTrue(TEXT("Insufficient width"), Traversal->EvaluateTraversal(Inputs, Candidate) == ETraversalAttempt::InvalidLedge);
+	Traversal->MinLedgeWidth = 30;
+	auto* Ceiling = SpawnBox(FVector(25, 0, 225), FVector(.8, 2, .1));
+	if (!TestNotNull(TEXT("Ceiling fixture"), Ceiling)) return false;
+	TestTrue(TEXT("Headroom blocked"), Traversal->EvaluateTraversal(Inputs, Candidate) == ETraversalAttempt::NoClearance);
+	Ceiling->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	TestTrue(TEXT("Clearance restored"), Traversal->EvaluateTraversal(Inputs, Candidate) == ETraversalAttempt::Ready);
+	// A beam beyond the standing area blocks passage over the back edge, but
+	// the top is still deep enough to mantle. The wall hit is only 1 cm from
+	// the front ledge and must never be used to measure this clearance.
+	auto* Beam = SpawnBox(FVector(210, 0, 200), FVector(.2, 2, 1.8));
+	if (!TestNotNull(TEXT("Rear obstruction"), Beam)) return false;
+	TestTrue(TEXT("Clear front landing remains selectable"), Traversal->EvaluateTraversal(Inputs, Candidate) == ETraversalAttempt::Ready);
+	TestFalse(TEXT("No passage beyond beam"), Candidate.bHasBackLedge);
+	TestTrue(TEXT("Depth is measured to the obstruction"), FMath::IsNearlyEqual(Candidate.ObstacleDepth, 99., 2.));
+	Beam->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	TestTrue(TEXT("Missing ASC cannot start"), Traversal->TryStartTraversal(Inputs) == ETraversalAttempt::PlaybackFailed);
+	TestNull(TEXT("Failed playback was not published"), Traversal->TraversalResult.ChosenMontage.Get());
+	Traversal->TraversalMontagesChooser = nullptr;
+	TestTrue(TEXT("Missing chooser"), Traversal->EvaluateTraversal(Inputs, Candidate) == ETraversalAttempt::NoMontage);
+	Inputs.TraceForwardDirection *= -1;
+	TestTrue(TEXT("No obstacle"), Traversal->EvaluateTraversal(Inputs, Candidate) == ETraversalAttempt::NoObstacle);
 	return true;
 }
 

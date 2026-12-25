@@ -60,7 +60,7 @@ void UAnimNotify_FoleyEvent::Notify(USkeletalMeshComponent* MeshComp, UAnimSeque
 
 	if (UFoleyEventsComponent* FoleyEventsComp = Owner->GetComponentByClass<UFoleyEventsComponent>())
 	{
-		FoleyEventsComp->PlayFoleyEvent(Event, FFoleyEventParams(Side, VolumeMultiplier, PitchMultiplier));
+		FoleyEventsComp->PlayFoleyEvent(Event, FFoleyEventParams(Side, static_cast<float>(VolumeMultiplier), static_cast<float>(PitchMultiplier)));
 		return;
 	}
 
@@ -86,8 +86,8 @@ void UAnimNotify_FoleyEvent::Notify(USkeletalMeshComponent* MeshComp, UAnimSeque
 	UGameplayStatics::PlaySound2D(
 		World,
 		Sound,
-		VolumeMultiplier,
-		PitchMultiplier,
+		static_cast<float>(VolumeMultiplier),
+		static_cast<float>(PitchMultiplier),
 		0.0f,
 		nullptr,
 		nullptr,

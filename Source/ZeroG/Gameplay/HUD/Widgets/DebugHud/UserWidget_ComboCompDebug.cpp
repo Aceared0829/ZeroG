@@ -8,12 +8,13 @@
 #include "GameFramework/Pawn.h"
 
 #include "ZeroG/Gameplay/Components/ComboComponent.h"
-#include "ZeroG/Gameplay/Interface/AttackSystemInterface.h"
+#include "ZeroG/Gameplay/Interface/ComboCompInterface.h"
 
 void UUserWidget_ComboCompDebug::NativeConstruct()
 {
 	Super::NativeConstruct();
 	TryResolveComboComponent();
+	DisplayedCounts = FIntVector::ZeroValue;
 	InitializeTextBaseOnConstruct();
 }
 
@@ -62,48 +63,46 @@ void UUserWidget_ComboCompDebug::UpdateKongFuCountNumberByTick()
 		return;
 	}
 
-	if (ComboCompRef.IsValid())
+	const UComboComponent* Combo = ComboCompRef.Get();
+	auto UpdateCount = [](UTextBlock* Label, int32& Displayed, int32 Value)
 	{
-		TextBlock_LightAttackNumber->SetText(
-			FText::FromString(FString::Printf(TEXT("%d"), ComboCompRef.Get()->LightAttackCount)));
-		TextBlock_SpecialAttackNumber->SetText(
-			FText::FromString(FString::Printf(TEXT("%d"), ComboCompRef.Get()->SpecialAttackCount)));
-		TextBlock_KongFuAttackNumber->SetText(
-			FText::FromString(FString::Printf(TEXT("%d"), ComboCompRef.Get()->KongFuAttackCount)));
-	}
-	else if (!bHasLoggedMissingAttackSystem)
-	{
-		bHasLoggedMissingAttackSystem = true;
-		UE_LOG(LogTemp, Warning, TEXT("UUserWidget_ComboCompDebug: Combo component is unavailable."));
-	}
+		if (Displayed != Value)
+		{
+			Label->SetText(FText::AsNumber(Value));
+			Displayed = Value;
+		}
+	};
+	UpdateCount(TextBlock_LightAttackNumber, DisplayedCounts.X, Combo->LightAttackCount);
+	UpdateCount(TextBlock_SpecialAttackNumber, DisplayedCounts.Y, Combo->SpecialAttackCount);
+	UpdateCount(TextBlock_KongFuAttackNumber, DisplayedCounts.Z, Combo->KongFuAttackCount);
 }
 
 bool UUserWidget_ComboCompDebug::TryResolveComboComponent()
 {
 	APawn* PlayerPawn = GetOwningPlayerPawn();
-	if (!PlayerPawn || !PlayerPawn->GetClass()->ImplementsInterface(UAttackSystemInterface::StaticClass()))
+	if (!PlayerPawn || !PlayerPawn->GetClass()->ImplementsInterface(UComboCompInterface::StaticClass()))
 	{
-		if (!bHasLoggedMissingAttackSystem)
+		if (!bHasLoggedMissingCombo)
 		{
-			bHasLoggedMissingAttackSystem = true;
-			UE_LOG(LogTemp, Warning, TEXT("UUserWidget_ComboCompDebug: PlayerPawn is null or does not implement IAttackSystemInterface."));
+			bHasLoggedMissingCombo = true;
+			UE_LOG(LogTemp, Warning, TEXT("UUserWidget_ComboCompDebug: PlayerPawn is null or does not implement IComboCompInterface."));
 		}
 		ComboCompRef = nullptr;
 		return false;
 	}
 
-	ComboCompRef = IAttackSystemInterface::Execute_GetComboComponent(PlayerPawn);
+	ComboCompRef = IComboCompInterface::GetComboComponent(PlayerPawn);
 	if (!ComboCompRef.IsValid())
 	{
-		if (!bHasLoggedMissingAttackSystem)
+		if (!bHasLoggedMissingCombo)
 		{
-			bHasLoggedMissingAttackSystem = true;
-			UE_LOG(LogTemp, Warning, TEXT("UUserWidget_ComboCompDebug: IAttackSystemInterface returned null combo component."));
+			bHasLoggedMissingCombo = true;
+			UE_LOG(LogTemp, Warning, TEXT("UUserWidget_ComboCompDebug: IComboCompInterface returned null combo component."));
 		}
 		return false;
 	}
 
-	bHasLoggedMissingAttackSystem = false;
+	bHasLoggedMissingCombo = false;
 	return true;
 }
 

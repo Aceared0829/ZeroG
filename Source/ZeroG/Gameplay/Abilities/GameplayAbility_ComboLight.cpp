@@ -2,6 +2,7 @@
 
 
 #include "GameplayAbility_ComboLight.h"
+#include "ZeroG/Gameplay/Interface/AttackSystemInterface.h"
 
 #include "GameplayAbility_HeavyAttackEnd.h"
 #include "MotionWarpingComponent.h"

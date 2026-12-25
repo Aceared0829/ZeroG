@@ -39,4 +39,7 @@ public:
 	UFUNCTION(BlueprintCallable,BlueprintNativeEvent,Category="Getters")
 	FCharacterPropertiesForTraversal GetCharacterPropertiesForTraversal() const;
 
+	/** Game-specific restrictions are evaluated on both the owning client and the server. */
+	virtual bool CanStartTraversal() const { return true; }
+
 };

@@ -14,6 +14,12 @@ class UPlayMontageHelpers;
 
 DECLARE_LOG_CATEGORY_EXTERN(LogTraversalComponent, Log, All);
 
+enum class ETraversalAttempt : uint8
+{
+	Ready, Started, Busy, Blocked, InvalidOwner, NoObstacle, InvalidLedge,
+	NoClearance, NoMontage, Banned, PlaybackFailed
+};
+
 UCLASS(ClassGroup = (Custom), meta = (BlueprintSpawnableComponent))
 class MOTIONMATCHINGINCPP_API UTraversalComponent : public UActorComponent
 {
@@ -23,21 +29,23 @@ public:
 	UTraversalComponent();
 
 protected:
-	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
 public:
-	virtual void TickComponent(float DeltaTime, ELevelTick TickType,
-	                           FActorComponentTickFunction* ThisTickFunction) override;
+	/** Player forward speed, never lateral speed, extends the ground sweep. */
+	FTraversalCheckInputs BuildTraversalCheckInputs() const;
 
-public:
+	UPROPERTY(EditDefaultsOnly, Category="Traversal|Probe", meta=(ClampMin="1"))
+	double StandingReach = 75.0;
+
+	UPROPERTY(EditDefaultsOnly, Category="Traversal|Probe", meta=(ClampMin="1"))
+	double RunningReach = 350.0;
+
+	UPROPERTY(EditDefaultsOnly, Category="Traversal|Probe")
+	double AirEndHeight = 50.0;
+
 	UFUNCTION(BlueprintCallable, Category="默认")
 	void PerformTraversalAction();
-	
-	UFUNCTION(BlueprintCallable,Server, Reliable, Category="默认")
-	void ServerPerformTraversalAction(const FTraversalCheckResult& ATraversalResult);
-	
-	UFUNCTION(BlueprintCallable, NetMulticast, Reliable, Category="默认")
-	void ClientPerformTraversalAction(const FTraversalCheckResult& ATraversalResult);
 	
 	UFUNCTION(BlueprintCallable, Category="默认")
 	void TryTraversalAction(FTraversalCheckInputs Inputs, TEnumAsByte<EDrawDebugTrace::Type> DebugType,
@@ -52,7 +60,6 @@ public:
 	UFUNCTION(BlueprintCallable)
 	void SetReplicationBehavior(bool ClientAuthoritative);
 
-    // return  bIsCanNotDo 
 	UFUNCTION(BlueprintCallable, Category="默认")
 	bool TagCompare(const TArray<FName>& TheComponentTags, ETraversalActionType CheckForThis);
 
@@ -67,10 +74,46 @@ public:
 	FTraversalCheckResult TraversalResult;
 
 public:
-	UPROPERTY(BlueprintReadWrite, EditDefaultsOnly, Category="默认")
+	UPROPERTY(BlueprintReadOnly, Transient, Category="Traversal")
 	bool bIsDoingTraversalAction;
 
+	/** Probe and evaluate the chooser without publishing, moving or playing a montage. */
+	ETraversalAttempt EvaluateTraversal(const FTraversalCheckInputs& Inputs, FTraversalCheckResult& OutResult,
+		EDrawDebugTrace::Type DebugType = EDrawDebugTrace::None);
+
+	ETraversalAttempt TryStartTraversal(const FTraversalCheckInputs& Inputs, EDrawDebugTrace::Type DebugType = EDrawDebugTrace::None);
+	void CancelTraversal();
+
+	// Local presentation on the predicting pawn, authority and simulated proxies.
+	DECLARE_MULTICAST_DELEGATE_OneParam(FOnTraversalStateChanged, bool);
+	FOnTraversalStateChanged OnTraversalStateChanged;
+
 private:
+	UFUNCTION(Server, Reliable)
+	void ServerRequestTraversal(uint32 RequestId, ETraversalActionType PredictedAction, FVector_NetQuantize FrontLedge);
+
+	UFUNCTION(NetMulticast, Reliable)
+	void MulticastTraversal(uint32 RequestId, const FTraversalCheckResult& Result);
+
+	UFUNCTION(Client, Reliable)
+	void ClientRejectTraversal(uint32 RequestId);
+
+	uint32 PendingPrediction = 0;
+	bool BeginTraversal(const FTraversalCheckResult& Candidate);
+	void FinishTraversal(uint32 Id, bool bCompleted);
+	uint32 ActionId = 0;
+	bool bAddedIgnore = false;
+	bool bFinishing = false;
+	TEnumAsByte<EMovementMode> PreviousMode = MOVE_None;
+	uint8 PreviousCustomMode = 0;
+	TWeakObjectPtr<class UAbilitySystemComponent> ActiveAbilitySystem;
+
+	ETraversalAttempt DetectObstacle(const FTraversalCheckInputs& Inputs, EDrawDebugTrace::Type DebugType,
+		FTraversalCheckResult& Result, TArray<FName>& Tags);
+	bool CheckClearance(EDrawDebugTrace::Type DebugType, FTraversalCheckResult& Result);
+	bool SelectMontage(FTraversalCheckResult& Result);
+	bool RefreshCharacterProperties();
+
 	UPROPERTY(EditAnywhere, Category="默认")
 	TObjectPtr<USkeletalMeshComponent> Mesh;
 

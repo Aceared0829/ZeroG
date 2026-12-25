@@ -159,7 +159,6 @@ public:
 	UFUNCTION(BlueprintCallable,DisplayName="根据检测类型执行攻击射线检测",Category="AttackHitDetection|Trace")
 	void DoAttackTraceByDetectionType(const EDetectionType& DetectionType);
 private:
-	void DoTraceByDetectionType(const FVector& Start, const FVector& End, const EDetectionType& DetectionType);
 	void DoTraceBase(const FVector& Start, const FVector& End, FDetectionInfo& DetectionInfo);
 	
 	void DoSingleLineTrace(const FVector& Start, const FVector& End, FDetectionInfo& DetectionInfo);
@@ -189,8 +188,10 @@ public:
 	UFUNCTION(BlueprintCallable,DisplayName="清空某部位被命中的Actor列表",Category="AttackHitDetection|Trace")
 	void ClearActorsBeHit(EDetectionType& DetectionType)
 	{
-		FDetectionInfo& DetectionInfo = HitDetectionInfoMap[DetectionType];
-		DetectionInfo.ActorsBeHit.Reset();
+		if (FDetectionInfo* Info = HitDetectionInfoMap.Find(DetectionType))
+		{
+			Info->ActorsBeHit.Reset();
+		}
 	}
 	
 	UFUNCTION(BlueprintCallable,DisplayName="清空被命中的Actor列表",Category="AttackHitDetection|Trace")

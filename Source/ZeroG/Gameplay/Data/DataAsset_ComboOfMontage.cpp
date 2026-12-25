@@ -134,7 +134,7 @@ void UDataAsset_ComboOfMontage::InstantiateLoadedClasses(const EComboAttackType 
 			{
 				if (UClass* LoadedClass = SoftClass.Get())
 				{
-					NewMontage = NewObject<UGameplayMontage>(this, LoadedClass);
+					NewMontage = NewObject<UGameplayMontage>(this, LoadedClass, NAME_None, RF_Transient);
 					if (!NewMontage)
 					{
 						UE_LOG(LogZeroGCombo, Warning,
@@ -182,7 +182,7 @@ void UDataAsset_ComboOfMontage::InstantiateLoadedClasses(const EComboAttackType 
 			return;
 		}
 
-		OutInstance = NewObject<UGameplayMontage>(this, LoadedClass);
+		OutInstance = NewObject<UGameplayMontage>(this, LoadedClass, NAME_None, RF_Transient);
 		if (!OutInstance)
 		{
 			UE_LOG(LogZeroGCombo, Warning,

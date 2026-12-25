@@ -1,8 +1,9 @@
 ﻿// Fill out your copyright notice in the Description page of Project Settings.
 
 #include "GameplayAbility_PlayGameplayMontage.h"
+#include "ZeroG/Gameplay/Data/OrdinaryHitTargetData.h"
 
-#include "Abilities/Tasks/AbilityTask_PlayMontageAndWait.h"
+#include "MontageAbilityPlayback.h"
 #include "AbilitySystemComponent.h"
 #include "Animation/AnimMontage.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -49,13 +50,6 @@ void UGameplayAbility_PlayGameplayMontage::ActivateAbility(const FGameplayAbilit
 
 	UE_LOG(LogZeroGCombo, Log, TEXT("[PlayGameplayMontage::Activate] START GA=%s"), *GetName());
 
-	// PR3: 缓存当前激活的 SpecHandle + PredictionKey 到 Avatar Character
-	// 供后续命中上报 (ReportHitToServer) 关联到本 GA 的预测上下文
-	if (AZeroGCharacter* ZeroGChar = Cast<AZeroGCharacter>(ActorInfo->AvatarActor.Get()))
-	{
-		ZeroGChar->SetCurrentAttackContext(Handle, ActivationInfo.GetActivationPredictionKey());
-	}
-
 	// PR3: 服务器端注册 TargetData 接收委托
 	// 引擎 API: AbilityTargetDataSetDelegate(SpecHandle, PredKey) 按 (Handle, Key) 索引（非 tag-keyed）
 	// 参考: AbilityTask_WaitTargetData.cpp:565
@@ -69,13 +63,6 @@ void UGameplayAbility_PlayGameplayMontage::ActivateAbility(const FGameplayAbilit
 			// 防止数据先于委托到达：立即检查并触发已缓存的数据
 			ASC->CallReplicatedTargetDataDelegatesIfSet(Handle, ActKey);
 		}
-	}
-
-	if (!CommitAbility(Handle, ActorInfo, ActivationInfo))
-	{
-		UE_LOG(LogZeroGCombo, Warning, TEXT("[PlayGameplayMontage::Activate] CommitAbility FAILED"));
-		EndAbility(Handle, ActorInfo, ActivationInfo, true, false);
-		return;
 	}
 
 	if (!GameplayMontage)
@@ -99,68 +86,23 @@ void UGameplayAbility_PlayGameplayMontage::ActivateAbility(const FGameplayAbilit
 		MontageData.MontageToPlay.LoadSynchronous();
 	}
 
-	ACharacter* CharacterAvatar = Cast<ACharacter>(ActorInfo->AvatarActor.Get());
-	if (!CharacterAvatar)
-	{
-		UE_LOG(LogZeroGCombo, Warning, TEXT("[PlayGameplayMontage::Activate] AvatarActor is not ACharacter"));
-		EndAbility(Handle, ActorInfo, ActivationInfo, true, false);
-		return;
-	}
-
-	UAnimInstance* AnimInstance = ActorInfo->GetAnimInstance();
-	if (!AnimInstance)
-	{
-		if (USkeletalMeshComponent* Mesh = CharacterAvatar->GetMesh())
+	if (!FZeroGMontagePlayback::Start(*this, MontagePlayDataSoftRefToHardRef(MontageData),
+		[this](ACharacter* Avatar)
 		{
-			AnimInstance = Mesh->GetAnimInstance();
-		}
-	}
-	if (!AnimInstance)
+			if (IsValid(GameplayMontage))
+			{
+				GameplayMontage->AddMotionWarp(Avatar);
+			}
+		}))
 	{
-		UE_LOG(LogZeroGCombo, Warning, TEXT("[PlayGameplayMontage::Activate] no AnimInstance"));
-		EndAbility(Handle, ActorInfo, ActivationInfo, true, false);
 		return;
 	}
-
-	UAnimMontage* ResolvedMontage = MontageData.MontageToPlay.Get();
-	if (!IsValid(ResolvedMontage))
+	// ReadyForActivation can synchronously interrupt the preceding ability. Publish
+	// this activation only after playback succeeds and that cleanup has finished.
+	if (AZeroGCharacter* Character = Cast<AZeroGCharacter>(ActorInfo->AvatarActor.Get()))
 	{
-		UE_LOG(LogZeroGCombo, Warning, TEXT("[PlayGameplayMontage::Activate] MontageToPlay not loaded yet — skip this attack. Path=%s"),
-			*MontageData.MontageToPlay.ToSoftObjectPath().ToString());
-		EndAbility(Handle, ActorInfo, ActivationInfo, true, false);
-		return;
+		Character->SetCurrentAttackContext(Handle, ActivationInfo.GetActivationPredictionKey());
 	}
-
-	UE_LOG(LogZeroGCombo, Log, TEXT("[PlayGameplayMontage::Activate] playing montage=%s rate=%.2f task=%s"),
-		*ResolvedMontage->GetName(), MontageData.Rate, *MontageData.TaskInstanceName.ToString());
-
-	UAbilityTask_PlayMontageAndWait* PlayMontageAndWait = UAbilityTask_PlayMontageAndWait::CreatePlayMontageAndWaitProxy(
-		this,
-		MontageData.TaskInstanceName,
-		ResolvedMontage,
-		MontageData.Rate,
-		MontageData.StartSection,
-		MontageData.bStopWhenAbilityEnds,
-		MontageData.AnimRootMotionTranslationScale,
-		MontageData.StartTimeSeconds,
-		MontageData.bAllowInterruptAfterBlendOut
-	);
-	if (!PlayMontageAndWait)
-	{
-		UE_LOG(LogZeroGCombo, Warning, TEXT("[PlayGameplayMontage::Activate] CreatePlayMontageAndWaitProxy FAILED"));
-		EndAbility(Handle, ActorInfo, ActivationInfo, true, false);
-		return;
-	}
-
-	if (GameplayMontage)
-	{
-		GameplayMontage->AddMotionWarp(CharacterAvatar);
-	}
-
-	PlayMontageAndWait->OnInterrupted.AddDynamic(this, &UGameplayAbility_PlayGameplayMontage::OnMontageInterrupted);
-	PlayMontageAndWait->OnCancelled.AddDynamic(this, &UGameplayAbility_PlayGameplayMontage::OnMontageCancelled);
-	PlayMontageAndWait->OnCompleted.AddDynamic(this, &UGameplayAbility_PlayGameplayMontage::OnMontageComplete);
-	PlayMontageAndWait->ReadyForActivation();
 	OnMontageStarted();
 
 	UE_LOG(LogZeroGCombo, Log, TEXT("[PlayGameplayMontage::Activate] OK — montage playing"));
@@ -171,17 +113,24 @@ void UGameplayAbility_PlayGameplayMontage::EndAbility(const FGameplayAbilitySpec
                                                       const FGameplayAbilityActivationInfo ActivationInfo,
                                                       bool bReplicateEndAbility, bool bWasCancelled)
 {
+	if (ActorInfo && ActorInfo->IsNetAuthority())
+	{
+		if (UAbilitySystemComponent* ASC = ActorInfo->AbilitySystemComponent.Get())
+		{
+			ASC->AbilityTargetDataSetDelegate(Handle, ActivationInfo.GetActivationPredictionKey()).RemoveAll(this);
+		}
+	}
+	// Super can broadcast end delegates that immediately activate the next attack.
+	AActor* Avatar = ActorInfo ? ActorInfo->AvatarActor.Get() : nullptr;
+	if (AZeroGCharacter* Character = Cast<AZeroGCharacter>(Avatar))
+	{
+		Character->ClearCurrentAttackContext(Handle, ActivationInfo.GetActivationPredictionKey());
+	}
+	if (FZeroGMontagePlayback::Detach(*this) && GameplayMontage && Avatar)
+	{
+		GameplayMontage->RemoveMotionWarp(Avatar);
+	}
 	Super::EndAbility(Handle, ActorInfo, ActivationInfo, bReplicateEndAbility, bWasCancelled);
-	if (GameplayMontage && ActorInfo && ActorInfo->AvatarActor.IsValid())
-	{
-		GameplayMontage->RemoveMotionWarp(ActorInfo->AvatarActor.Get());
-	}
-
-	// PR3: 清空缓存的攻击上下文（攻击 GA 已结束，后续命中上报不再关联本 GA）
-	if (AZeroGCharacter* ZeroGChar = Cast<AZeroGCharacter>(ActorInfo ? ActorInfo->AvatarActor.Get() : nullptr))
-	{
-		ZeroGChar->ClearCurrentAttackContext();
-	}
 }
 
 void UGameplayAbility_PlayGameplayMontage::SelectMontageToPlay_Implementation()
@@ -196,20 +145,17 @@ void UGameplayAbility_PlayGameplayMontage::OnMontageStarted_Implementation()
 
 void UGameplayAbility_PlayGameplayMontage::OnMontageComplete_Implementation()
 {
-	OnMontageCompleteDelegate.Broadcast();
-	EndAbility(CurrentSpecHandle, CurrentActorInfo, CurrentActivationInfo, true, false);
+	FZeroGMontagePlayback::Finish(*this, OnMontageCompleteDelegate, false);
 }
 
 void UGameplayAbility_PlayGameplayMontage::OnMontageCancelled_Implementation()
 {
-	OnMontageCancelledDelegate.Broadcast();
-	EndAbility(CurrentSpecHandle, CurrentActorInfo, CurrentActivationInfo, true, true);
+	FZeroGMontagePlayback::Finish(*this, OnMontageCancelledDelegate, true);
 }
 
 void UGameplayAbility_PlayGameplayMontage::OnMontageInterrupted_Implementation()
 {
-	OnMontageInterruptedDelegate.Broadcast();
-	EndAbility(CurrentSpecHandle, CurrentActorInfo, CurrentActivationInfo, true, false);
+	FZeroGMontagePlayback::Finish(*this, OnMontageInterruptedDelegate, false);
 }
 
 void UGameplayAbility_PlayGameplayMontage::OnTargetDataReplicated(
@@ -225,7 +171,10 @@ void UGameplayAbility_PlayGameplayMontage::OnTargetDataReplicated(
 	}
 
 	// 消费数据（避免重复触发）— 参考 AbilityTask_WaitTargetData.cpp:582
-	ASC->ConsumeClientReplicatedTargetData(CurrentSpecHandle, CurrentActivationInfo.GetActivationPredictionKey());
+	const FGameplayAbilityTargetDataHandle Received = TargetData;
+	const FGameplayAbilitySpecHandle AttackHandle = CurrentSpecHandle;
+	const FPredictionKey AttackKey = CurrentActivationInfo.GetActivationPredictionKey();
+	ASC->ConsumeClientReplicatedTargetData(AttackHandle, AttackKey);
 
 	// 仅处理命中 channel tag（过滤其他用途的 TargetData）
 	if (ApplicationTag != FComboGameplayTag::TAG_TargetData_Hit)
@@ -240,18 +189,13 @@ void UGameplayAbility_PlayGameplayMontage::OnTargetDataReplicated(
 		return;
 	}
 
-	// 遍历 TargetData，提取每条 FHitResult 转发 Character 处理
-	// FGameplayAbilityTargetData::GetHitResult() 返回 const FHitResult*（nullptr 表示该数据非命中类型）
-	for (int32 i = 0; i < TargetData.Data.Num(); ++i)
+	for (const auto& Entry : Received.Data)
 	{
-		if (!TargetData.Data[i].IsValid())
+		if (!Entry || Entry->GetScriptStruct() != FGameplayAbilityTargetData_OrdinaryHit::StaticStruct()) continue;
+		const auto& Report = static_cast<const FGameplayAbilityTargetData_OrdinaryHit&>(*Entry);
+		if (Report.ActivationKey == AttackKey.Current)
 		{
-			continue;
-		}
-
-		if (const FHitResult* HitResultPtr = TargetData.Data[i]->GetHitResult())
-		{
-			ZeroGChar->ServerProcessReceivedHit(*HitResultPtr);
+			ZeroGChar->ServerProcessReceivedHit(Report.HitResult, AttackHandle, AttackKey, Report.Segment);
 		}
 	}
 }

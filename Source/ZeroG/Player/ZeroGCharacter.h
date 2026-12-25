@@ -12,10 +12,21 @@
 #include "MotionMatchingInCpp/CommonGameplay/Player/PlayerCharacter.h"
 
 #include "ZeroG/Gameplay/Data/DataAsset_AttributeSet_PlayerState.h"
+#include "ZeroG/Gameplay/Helpers/AttackStutter.h"
 #include "ZeroG/Gameplay/Data/MontageData.h"
 #include "ZeroG/Gameplay/Data/kongFuData.h"
 #include "ZeroG/Gameplay/Interface/AttackSystemInterface.h"
+#include "ZeroG/Gameplay/Interface/ComboCompInterface.h"
+#include "ZeroG/Gameplay/Interface/MotionWarpingCompInterface.h"
+#include "ZeroG/Gameplay/Interface/WeaponCompInterface.h"
+#include "ZeroG/Gameplay/Interface/AttackBoxCompInterface.h"
+#include "ZeroG/Gameplay/Interface/HitDetectionCompInterface.h"
+#include "ZeroG/Gameplay/Interface/AttackMeshCompInterface.h"
 
+#include "ZeroG/Gameplay/Data/SwordQiSettings.h"
+#include "ZeroG/Gameplay/Components/WeaponAttackContribution.h"
+#include "ZeroG/Gameplay/Helpers/HitFeedback.h"
+#include "ZeroG/Gameplay/Data/OrdinaryHitWindow.h"
 #include "ZeroGCharacter.generated.h"
 
 class UAttributeSet_AttackProperty;
@@ -24,16 +35,26 @@ class UAttackBoxComponent;
 class UMotionWarpingComponent;
 class UWeaponComponent;
 class UComboComponent;
+class UTraversalComponent;
+class ASwordQiProjectile;
+class UInputAction;
 class UAttributeSet_PlayerState;
 class UAbilitySystemComponent;
 class UGameplayAbility;
 class UGameplayEffect;
 class UHitDetectionComponent;
 class USoundCue;
+class UCameraShakeBase;
 struct FGameplayAbilityTargetDataHandle;
 
 UCLASS()
-class ZEROG_API AZeroGCharacter : public APlayerCharacter, public IAbilitySystemInterface, public IAttackSystemInterface
+class ZEROG_API AZeroGCharacter : public APlayerCharacter, public IAbilitySystemInterface, public IAttackSystemInterface,
+	public IComboCompInterface,
+	public IMotionWarpingCompInterface,
+	public IWeaponCompInterface,
+	public IAttackBoxCompInterface,
+	public IHitDetectionCompInterface,
+	public IAttackMeshCompInterface
 {
 	GENERATED_BODY()
 
@@ -49,6 +70,9 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite,Replicated, Category="Abilities|Combo")
 	TObjectPtr<UComboComponent> ComboComp;
 
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Traversal")
+	TObjectPtr<UTraversalComponent> TraversalComp;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Replicated, Category="Abilities|Combo|Weapon")
 	TObjectPtr<UWeaponComponent> WeaponComp;
 	
@@ -62,6 +86,14 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Combo|Settings")
 	void PlayHitSound(const FHitResult& HitResult);
 
+	/** 命中后只在攻击玩家的镜头播放。设为空可禁用。 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Combo|Camera")
+	TSubclassOf<UCameraShakeBase> HitCameraShakeClass;
+
+	/** 强度设为 0 可关闭命中震动。 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Combo|Camera", meta = (ClampMin = "0", UIMax = "2"))
+	float HitCameraShakeScale = 1.f;
+
 	// 卡刀手感相关设置, 想要某些Actor被攻击不触发卡刀手感，可以在它们的Actor标签里添加"NoStutter"标签
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Combo|Settings")
 	FAttackStutterSettings AttackStutterSettings;
@@ -69,7 +101,7 @@ public:
 	// 不要主动调用它，调试时候用了一下
 	UFUNCTION(BlueprintCallable, Category = "Combo|Settings")
 	void AttackPlayStutter(const FHitResult& HitResult);
-	FTimerHandle StutterTimerHandle;
+	FAttackStutter AttackStutter;
 
 	/**
 	 * 命中视觉特效（飙血/Niagara）。
@@ -92,6 +124,11 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "Combo|Settings")
 	void ActorBeDamaged(const FHitResult& HitResult);
+	void BeginHitWindow(const UObject* Source) { OrdinaryHits.Begin(Source); }
+	void EndHitWindow(const UObject* Source) { OrdinaryHits.End(Source); }
+	void ReleaseSwordQi(const FSwordQiSettings& Settings, ECollisionChannel Channel);
+	bool ApplySwordQiHit(const FHitResult& HitResult, const FGameplayEffectSpecHandle& Damage,
+		const TSharedPtr<FSwordQiHitTargets>& HitTargets);
 
 	/** ★ 合并命中回调：一次调用完成卡刀 + 音效 + 伤害，减少委托广播链开销 */
 	UFUNCTION()
@@ -100,7 +137,7 @@ public:
 	// ════════════════════════════════════════════════════════════
 	// PR3: TargetData 命中上报（路径 A — GAS 标准管道）
 	//   客户端命中 → ReportHitToServer → CallServerSetReplicatedTargetData
-	//   服务器   → GA::OnTargetDataReplicated → ServerProcessReceivedHit（四层校验）→ ActorBeDamaged
+	//   服务器   → GA::OnTargetDataReplicated → ServerProcessReceivedHit（攻击段、距离与窗口校验）→ ActorBeDamaged
 	// ════════════════════════════════════════════════════════════
 
 	/**
@@ -109,7 +146,7 @@ public:
 	 * EndAbility 时会调用 ClearCurrentAttackContext 清空。
 	 */
 	void SetCurrentAttackContext(FGameplayAbilitySpecHandle InSpecHandle, FPredictionKey InPredictionKey);
-	void ClearCurrentAttackContext();
+	void ClearCurrentAttackContext(FGameplayAbilitySpecHandle Handle, const FPredictionKey& PredictionKey);
 
 	/**
 	 * 主控客户端命中后调用，把 FHitResult 打包成 TargetData 通过 GAS 管道发给服务器。
@@ -119,17 +156,28 @@ public:
 
 	/**
 	 * PR3: 服务器端由 GA 基类 OnTargetDataReplicated 回调转发到此。
-	 * 执行四层校验（距离/窗口/状态/频率）→ 通过则调 ActorBeDamaged。
+	 * 执行攻击段、距离与窗口校验→ 通过则调 ActorBeDamaged。
 	 */
-	void ServerProcessReceivedHit(const FHitResult& HitResult);
+	void ServerProcessReceivedHit(const FHitResult& HitResult, FGameplayAbilitySpecHandle Handle,
+		const FPredictionKey& Key, uint32 Segment);
 
-	/** 校验单条命中是否合法（四层校验）。返回 true 时允许结算伤害。 */
+	/** 校验单条命中是否合法（攻击段、距离与窗口校验）。返回 true 时允许结算伤害。 */
 	bool ValidateReceivedHit(const FHitResult& HitResult) const;
 
 	//用来检测范围内的敌人，进行位移调整
 	UPROPERTY(EditDefaultsOnly,BlueprintReadWrite, Category="Abilities|Combo|MotionWarping")
 	TObjectPtr<UAttackBoxComponent> AttackMotionWarpingBoxComp;
 private:
+	UFUNCTION()
+	void HandleWeaponChanged();
+
+	FHitFeedback HitFeedback;
+	bool ApplyAttackDamage(const FHitResult& HitResult, const FGameplayEffectSpecHandle* OutgoingDamage,
+		TSharedPtr<FSwordQiHitTargets> HitTargets);
+	FOrdinaryHitWindow OrdinaryHits;
+	TSharedPtr<FSwordQiHitTargets> SwordQiHitTargets;
+	TWeakObjectPtr<ASwordQiProjectile> ActiveSwordQi;
+
 	UPROPERTY(EditAnywhere,BlueprintReadWrite,Category="Abilities|Attribute", meta=(AllowPrivateAccess=true))
 	TObjectPtr<UDataAsset_AttributeSet_PlayerState> DefaultAttributeSetDataAsset;
 	
@@ -137,10 +185,8 @@ private:
 	FAttributeSet_PlayerStateBaseValueRecord AttributeSetBaseValueRecord;
 
 	TWeakObjectPtr<UAbilitySystemComponent> InitializedAttributeAbilitySystem;
-	TWeakObjectPtr<UAbilitySystemComponent> WeaponAttackAbilitySystem;
-	float AppliedWeaponAttack = 0.0f;
+	FWeaponAttackContribution WeaponAttack;
 
-	void RemoveWeaponAttackContribution();
 
 #if WITH_DEV_AUTOMATION_TESTS
 	friend class FZeroGWeaponAttackContributionTest;
@@ -171,6 +217,8 @@ public:
 	virtual void Tick(float DeltaTime) override;
 
 	// Called to bind functionality to input
+	virtual bool CanStartTraversal() const override;
+	virtual void PawnClientRestart() override;
 	virtual void SetupPlayerInputComponent(class UInputComponent* PlayerInputComponent) override;
 	
 	virtual void GetLifetimeReplicatedProps(TArray<class FLifetimeProperty>& OutLifetimeProps) const override;
@@ -178,6 +226,19 @@ public:
 	
 	
 private:
+	UPROPERTY(EditDefaultsOnly, Category = "Input|Combat")
+	TObjectPtr<UInputAction> SwitchWeaponAttackAction;
+
+	UPROPERTY(EditDefaultsOnly, Category="Input|Traversal")
+	TObjectPtr<UInputAction> TraversalJumpAction;
+
+	void HandleJumpStarted();
+	void HandleJumpHeld();
+	void HandleJumpReleased();
+	bool bJumpHeld = false;
+	uint64 JumpStartedFrame = 0;
+
+	void RequestSwitchWeaponAttack();
 	void InitAbilityActorInformation();
 
 	virtual void PossessedBy(AController* NewController) override;
@@ -201,7 +262,7 @@ public:
 	virtual UWeaponComponent* GetWeaponComponent_Implementation() override;
 	virtual UAttackBoxComponent* GetAttackBoxComponent_Implementation() override;
 	virtual UHitDetectionComponent* GetHitDetectionComponent_Implementation() const override;
-	virtual USkeletalMeshComponent* InitializeMeshReference_Implementation() override;
+	virtual USkeletalMeshComponent* GetAttackMeshComponent_Implementation() override;
 	virtual void StoreMontagePlayRate_Implementation(const float& InRate) override;
 	USkeletalMeshComponent* GetRetargetedMesh() const { return RetargetedSkeletalMeshComp; }
 };

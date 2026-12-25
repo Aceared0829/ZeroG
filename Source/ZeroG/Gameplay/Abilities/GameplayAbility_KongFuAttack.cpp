@@ -23,6 +23,8 @@
 #include "ZeroG/Gameplay/Data/GameplayMontage.h"
 #include "ZeroG/Gameplay/Data/LogZeroGCombo.h"
 #include "ZeroG/Gameplay/Interface/AttackSystemInterface.h"
+#include "ZeroG/Gameplay/Interface/ComboCompInterface.h"
+#include "ZeroG/Gameplay/Interface/WeaponCompInterface.h"
 
 // 检查技能是否可以激活
 bool UGameplayAbility_KongFuAttack::CanActivateAbility(const FGameplayAbilitySpecHandle Handle,
@@ -49,11 +51,19 @@ bool UGameplayAbility_KongFuAttack::CanActivateAbility(const FGameplayAbilitySpe
 	AActor* Avatar = ActorInfo->AvatarActor.Get();
 	UAbilitySystemComponent* ASC = ActorInfo->AbilitySystemComponent.Get();
 
+	const UComboComponent* Combo = IComboCompInterface::GetComboComponent(Avatar);
+	if (!Combo || Combo->KongFuAttackMontagesCurrentToPlay.IsEmpty()) return false;
+	// 正式冷却由 GE 重置段数。中途换武器不能把上一把剑的第二段带给新武器。
+	if (ASC->HasMatchingGameplayTag(FComboGameplayTag::TAG_KongFuAttackProcessCDTag) && Combo->KongFuAttackCount == 0)
+	{
+		return false;
+	}
+
 	// 检查各种状态标签
 	const bool bIsDodging = ASC->HasAnyMatchingGameplayTags(FComboGameplayTag::TAGS_DodgeTags);  // 是否正在闪避
-	const bool bIsHeavyAttacking = ASC->HasMatchingGameplayTag(FComboGameplayTag::TAG_HeavyAttackEndTag);  // 是否正在重击
+	const bool bIsHeavyAttacking = ASC->HasMatchingGameplayTag(FComboGameplayTag::TAG_HeavyAttackTag);  // 是否正在重击
 	const bool bIsSkillAttacking = ASC->HasAnyMatchingGameplayTags(FComboGameplayTag::TAGS_SkillAttackTags);  // 是否正在技能攻击
-	const bool bIsKongFuAttackWindow = ASC->HasMatchingGameplayTag(FComboGameplayTag::TAG_SpecialKongFuAttackWindow);  // 是否在武学击窗口内
+	const bool bIsKongFuAttackWindow = ASC->HasMatchingGameplayTag(FComboGameplayTag::TAG_KongFuAttackWindow);  // 是否在武学击窗口内
 	const bool bIsKongFuRealCDActive = ASC->HasMatchingGameplayTag(FComboGameplayTag::TAG_KongFuAttackRealCDTag);  // 是否处于武学击真实CD
 
 	// 真实CD期间，禁止再次激活武学击
@@ -87,6 +97,7 @@ bool UGameplayAbility_KongFuAttack::CanActivateAbility(const FGameplayAbilitySpe
 void UGameplayAbility_KongFuAttack::SelectMontageToPlay_Implementation()
 {
 	Super::SelectMontageToPlay_Implementation();
+	GameplayMontage = nullptr;
 	AActor* AvatarActor = GetAvatarActorFromActorInfo();
 	if (!AvatarActor)
 	{
@@ -95,54 +106,27 @@ void UGameplayAbility_KongFuAttack::SelectMontageToPlay_Implementation()
 	}
 
 	//获取连击组件,如果没有连击组件则直接返回
-	if (!AvatarActor->GetClass()->ImplementsInterface(UAttackSystemInterface::StaticClass()))
+	if (!AvatarActor->GetClass()->ImplementsInterface(UComboCompInterface::StaticClass()))
 	{
-		UE_LOG(LogTemp,Warning,TEXT("UGameplayAbility_KongFuAttack::SelectMontageToPlay_Implementation AvatarActor does not implement IAttackSystemInterface"));
+		UE_LOG(LogTemp,Warning,TEXT("UGameplayAbility_KongFuAttack::SelectMontageToPlay_Implementation AvatarActor does not implement IComboCompInterface"));
 		return;
 	}
-	if (!ComboComponent.IsValid())
-	{
-		ComboComponent = IAttackSystemInterface::Execute_GetComboComponent(AvatarActor);
-	}
+	ComboComponent = IComboCompInterface::GetComboComponent(AvatarActor);
 	if (!ComboComponent.IsValid())
 	{
 		UE_LOG(LogTemp, Warning, TEXT("UGameplayAbility_KongFuAttack::SelectMontageToPlay_Implementation ComboComponent is null"));
 		return;
 	}
-	ComboComponent = AvatarActor->FindComponentByClass<UComboComponent>();
-	
-	// 获取当前武学击的攻击段数
-	int32 CurrentKongFuAttackCount = ComboComponent.Get()->KongFuAttackCount;
-	//根据当前的武学击攻击段数选择不同的蒙太奇动画
-	if (CurrentKongFuAttackCount<0||CurrentKongFuAttackCount>=ComboComponent->KongFuAttackMontagesCurrentToPlay.Num())
+	const auto& Actions = ComboComponent->KongFuAttackMontagesCurrentToPlay;
+	if (!ComboComponent->bIsKongFuAttackContinuous || !Actions.IsValidIndex(ComboComponent->KongFuAttackCount))
 	{
-		UE_LOG(LogTemp, Warning, TEXT("UGameplayAbility_KongFuAttack::SelectMontageToPlay_Implementation CurrentKongFuAttackCount is out of range: %d"), CurrentKongFuAttackCount);
-		ComboComponent->ResetKongFuAttackCount();
-		CurrentKongFuAttackCount = 0;
-		return;
-	}
-	
-	// 如果武学击不是连续的，重置攻击计数
-	if (!ComboComponent->bIsKongFuAttackContinuous)
-	{
-		CurrentKongFuAttackCount = 0;
 		ComboComponent->ResetKongFuAttackCount();
 	}
-	
-	// 根据当前段数获取对应的蒙太奇数据
-	if (ComboComponent->KongFuAttackMontagesCurrentToPlay.IsValidIndex(CurrentKongFuAttackCount))
-	{
-		GameplayMontage = ComboComponent->KongFuAttackMontagesCurrentToPlay[CurrentKongFuAttackCount];
-		UE_LOG(LogZeroGCombo, Log, TEXT("[KongFu::Select] idx=%d/%d montage=%s"),
-			CurrentKongFuAttackCount, ComboComponent->KongFuAttackMontagesCurrentToPlay.Num(),
-			GameplayMontage ? *GameplayMontage->GetName() : TEXT("NULL"));
-	}
-	else
-	{
-		UE_LOG(LogTemp, Warning, TEXT("UGameplayAbility_KongFuAttack::SelectMontageToPlay_Implementation KongFuAttackMontagesCurrentToPlay is not valid for index: %d"), CurrentKongFuAttackCount);
-	}
-	
-	// 处理角色旋转朝向
+	const int32 Index = ComboComponent->KongFuAttackCount;
+	if (!Actions.IsValidIndex(Index)) return;
+	GameplayMontage = Actions[Index];
+	UE_LOG(LogZeroGCombo, Log, TEXT("[KongFu::Select] idx=%d/%d montage=%s"), Index, Actions.Num(), *GetNameSafe(GameplayMontage));
+
 	APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(AvatarActor);
 	if (!PlayerCharacter)
 	{
@@ -180,12 +164,14 @@ void UGameplayAbility_KongFuAttack::SelectMontageToPlay_Implementation()
 void UGameplayAbility_KongFuAttack::ApplyProcessCDGameplayEffectToOwner()
 {
 	//在挂载这个之前，要先把这个GE卸载一下，避免因为某些原因没有正常卸载导致的CD窗口错位问题
-	GetAbilitySystemComponentFromActorInfo()->RemoveActiveGameplayEffectBySourceEffect
-		(ProcessCDGameplayEffectClassRef, GetAbilitySystemComponentFromActorInfo(), -1);
+	if (!ProcessCDGameplayEffectClassRef || !ComboComponent.IsValid()) return;
+	UAbilitySystemComponent* ASC = GetAbilitySystemComponentFromActorInfo();
+	if (!ASC) return;
+	ASC->RemoveActiveGameplayEffectBySourceEffect(ProcessCDGameplayEffectClassRef, ASC, -1);
 	
 	// 过程CD的设计目的：先进入一个"可继续衔接"的时间窗。
 	// 在这个GE持续期间，技能不锁死正式CD，仍可再次触发（具体是否可放由标签/窗口判定）。
-	// 规划中的正式CD锁定会在该GE结束时触发（这部分逻辑后续再补）。
+	// 过程 GE 自然结束时由 RemovedApplyCDGE 进入正式冷却。
 	const int32 CurrentKongFuAttackCount = ComboComponent.Get()->KongFuAttackCount;
 	const int32 KongFuAttackTotalCount = ComboComponent.Get()->KongFuAttackMontagesCurrentToPlay.Num();
 	
@@ -225,12 +211,12 @@ void UGameplayAbility_KongFuAttack::OnMontageStarted_Implementation()
 	}
 	if (!ComboComponent.IsValid())
 	{
-		if (!AvatarActor->GetClass()->ImplementsInterface(UAttackSystemInterface::StaticClass()))
+		if (!AvatarActor->GetClass()->ImplementsInterface(UComboCompInterface::StaticClass()))
 		{
-			UE_LOG(LogTemp, Warning, TEXT("UGameplayAbility_KongFuAttack::OnMontageStarted_Implementation AvatarActor does not implement IAttackSystemInterface"));
+			UE_LOG(LogTemp, Warning, TEXT("UGameplayAbility_KongFuAttack::OnMontageStarted_Implementation AvatarActor does not implement IComboCompInterface"));
 			return;
 		}
-		ComboComponent = IAttackSystemInterface::Execute_GetComboComponent(AvatarActor);
+		ComboComponent = IComboCompInterface::GetComboComponent(AvatarActor);
 		if (!ComboComponent.IsValid())
 		{
 			// 连击组件无效，无法推进武学击段数
@@ -260,13 +246,13 @@ void UGameplayAbility_KongFuAttack::OnMontageStarted_Implementation()
 	}
 	
 	//蒙太奇动画开始之后，储存当前动画蒙太奇播放速率，为卡刀手感做准备
-	if (!AvatarActor->GetClass()->ImplementsInterface(UAttackSystemInterface::StaticClass()))
+	if (!AvatarActor->GetClass()->ImplementsInterface(UWeaponCompInterface::StaticClass()))
 	{
 		// 角色未实现攻击系统接口，无法访问武器与攻击数据
-		UE_LOG(LogTemp, Warning, TEXT("UGameplayAbility_KongFuAttack::OnMontageStarted_Implementation Avatar does not implement AttackSystemInterface"));
+		UE_LOG(LogTemp, Warning, TEXT("UGameplayAbility_KongFuAttack::OnMontageStarted_Implementation Avatar does not implement WeaponCompInterface"));
 		return;
 	}
-	UWeaponComponent* WeaponComponent = IAttackSystemInterface::Execute_GetWeaponComponent(AvatarActor);
+	UWeaponComponent* WeaponComponent = IWeaponCompInterface::GetWeaponComponent(AvatarActor);
 	if (!WeaponComponent)
 	{
 		// 武器组件无效，后续武学击数据无法正常同步

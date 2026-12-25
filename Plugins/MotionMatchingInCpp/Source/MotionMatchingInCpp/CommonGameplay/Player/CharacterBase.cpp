@@ -6,7 +6,6 @@
 #include "KismetAnimationLibrary.h"
 #include "MotionWarpingComponent.h"
 #include "TimerManager.h"
-#include "Animation/AnimBlueprint.h"
 #include "Components/PreCMCTick.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Core/CameraAsset.h"
@@ -58,29 +57,6 @@ ACharacterBase::ACharacterBase()
 	else
 	{
 		GetMesh()->SetSkinnedAsset(nullptr);
-	}
-	
-	if (GetMesh())
-	{
-		if (const ConstructorHelpers::FObjectFinder<UAnimBlueprint> AnimBPPath
-			(TEXT("/Script/Engine.AnimBlueprint'/MotionMatchingInCpp/Blueprints/SandboxCharacter_CMC_ABP.SandboxCharacter_CMC_ABP'"));
-			AnimBPPath.Succeeded())
-		{
-			GetMesh()->SetAnimationMode(EAnimationMode::AnimationBlueprint);
-			if (UClass* AnimClass =AnimBPPath.Object->GeneratedClass)
-			{
-				GetMesh()->SetAnimInstanceClass(AnimClass);
-			}
-			else
-			{
-				GetMesh()->SetAnimInstanceClass(nullptr);
-				UE_LOG(LogTemp, Warning, TEXT("AnimBlueprint GeneratedClass is null!"));
-			}
-		}
-		else
-		{
-			GetMesh()->SetAnimInstanceClass(nullptr);
-		}
 	}
 	
 	if (const ConstructorHelpers::FObjectFinder<UCurveFloat> CurveFloatPath

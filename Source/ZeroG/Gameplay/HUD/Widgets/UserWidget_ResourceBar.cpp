@@ -24,7 +24,14 @@ void UUserWidget_ResourceBar::NativeConstruct()
 	
 }
 
-//手动绑定Actor，通常在创建Widget后立即调用
+void UUserWidget_ResourceBar::NativeDestruct()
+{
+	if (BoundAttributes.IsValid())
+		BoundAttributes->OnHealthChanged.RemoveDynamic(this, &UUserWidget_ResourceBar::UpdateBloodBar);
+	BoundAttributes.Reset();
+	Super::NativeDestruct();
+}
+
 void UUserWidget_ResourceBar::InitializeAttachedActor(AActor* Actor)
 {
 	if (!IsValid(Actor))
@@ -69,12 +76,15 @@ void UUserWidget_ResourceBar::BindWidgetToBlood()
 		UE_LOG(LogTemp,Warning, TEXT("UUserWidget_ResourceBar::BindWidgetToBlood - AttributeSet is invalid"));
 		return;
 	}
-	AttributeSet->OnHealthChanged.AddDynamic(this, &UUserWidget_ResourceBar::UpdateBloodBar);
+	if (BoundAttributes.IsValid() && BoundAttributes != AttributeSet)
+		BoundAttributes->OnHealthChanged.RemoveDynamic(this, &UUserWidget_ResourceBar::UpdateBloodBar);
+	BoundAttributes = AttributeSet;
+	AttributeSet->OnHealthChanged.AddUniqueDynamic(this, &UUserWidget_ResourceBar::UpdateBloodBar);
 	UpdateBloodBar(AttributeSet->GetCurrentHealth(), AttributeSet->GetMaxHealth());
 }
 
 void UUserWidget_ResourceBar::UpdateBloodBar(const float& CurrentValue, const float& MaxValue)
 {
 	const float Percent = MaxValue > 0 ? CurrentValue / MaxValue : 0.0f;
-	BloodBar->SetPercent(Percent);
+	if (BloodBar) BloodBar->SetPercent(Percent);
 }

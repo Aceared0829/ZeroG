@@ -7,6 +7,7 @@
 #include "GameplayAbility_SwitchWeaponAttack.generated.h"
 
 class UComboComponent;
+class AWeapon;
 
 /**
  * 易武技：武器间直接 SnapToTarget 瞬移切换 + 播放入场攻击动画
@@ -21,16 +22,12 @@ class ZEROG_API UGameplayAbility_SwitchWeaponAttack : public UGameplayAbility_Pl
 	GENERATED_BODY()
 
 public:
+	UGameplayAbility_SwitchWeaponAttack();
 	virtual bool CanActivateAbility(const FGameplayAbilitySpecHandle Handle,
 		const FGameplayAbilityActorInfo* ActorInfo,
 		const FGameplayTagContainer* SourceTags = nullptr,
 		const FGameplayTagContainer* TargetTags = nullptr,
 		FGameplayTagContainer* OptionalRelevantTags = nullptr) const override;
-
-	virtual void ActivateAbility(const FGameplayAbilitySpecHandle Handle,
-		const FGameplayAbilityActorInfo* ActorInfo,
-		const FGameplayAbilityActivationInfo ActivationInfo,
-		const FGameplayEventData* TriggerEventData) override;
 
 	virtual void SelectMontageToPlay_Implementation() override;
 	virtual void OnMontageStarted_Implementation() override;
@@ -39,8 +36,8 @@ public:
 	virtual void OnMontageInterrupted_Implementation() override;
 
 private:
-	/** 瞬移切换武器并刷新连招缓存，成功返回 true */
-	bool DoWeaponSwap();
+	UPROPERTY()
+	TWeakObjectPtr<AWeapon> PendingWeapon;
 
 	UPROPERTY()
 	TWeakObjectPtr<UComboComponent> ComboComponent;

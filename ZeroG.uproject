@@ -1,6 +1,6 @@
 {
   "FileVersion": 3,
-  "EngineAssociation": "5.8",
+  "EngineAssociation": "01A292B9-F3BE-7BF5-AAE8-3450C43742EB",
   "Category": "",
   "Description": "",
   "Modules": [
@@ -26,6 +26,20 @@
     {
       "Name": "MotionWarping",
       "Enabled": true
+    },
+    {
+      "Name": "MeshPartition",
+      "Enabled": true
+    },
+    {
+      "Name": "ModelContextProtocol",
+      "Enabled": true,
+      "TargetAllowList": ["Editor"]
+    },
+    {
+      "Name": "AllToolsets",
+      "Enabled": true,
+      "TargetAllowList": ["Editor"]
     },
     {
       "Name": "ModelingToolsEditorMode",

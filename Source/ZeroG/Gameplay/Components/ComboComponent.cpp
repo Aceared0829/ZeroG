@@ -2,18 +2,10 @@
 
 
 #include "ComboComponent.h"
-#include "TimerManager.h"
-#include "Components/SkeletalMeshComponent.h"
-
-#include "Async/ParallelFor.h"
 
 #include "Engine/AssetManager.h"
 #include "Engine/Engine.h"
-#include "GameFramework/Character.h"
 
-#include "Interfaces/Steam/SteamEndpoint.h"
-
-#include "Kismet/KismetSystemLibrary.h"
 #include "Net/UnrealNetwork.h"
 #include "ZeroG/Gameplay/Data/DataAsset_ComboOfMontage.h"
 #include "ZeroG/Gameplay/Data/GameplayMontage.h"
@@ -38,6 +30,7 @@ void UComboComponent::BeginPlay()
 {
 	Super::BeginPlay();
 
+	SetComponentTickEnabled(bShowPreloadDebugHUD);
 	BeginPlayTimestamp = FPlatformTime::Seconds();
 	UE_LOG(LogZeroGCombo, Log, TEXT("[Timeline] T=%.0fms  BeginPlay"), 0.0);
 
@@ -67,23 +60,33 @@ void UComboComponent::GetLifetimeReplicatedProps(TArray<class FLifetimeProperty>
 	DOREPLIFETIME(UComboComponent, bIsSpecialAttackContinuous);
 }
 
+UGameplayMontage* UComboComponent::FindSwitchAttack(const FGameplayTag& TargetTag) const
+{
+	const UDataAsset_ComboOfMontage* Asset = AttackMontageLookupMap.FindRef(TargetTag);
+	return Asset ? Asset->SwitchWeaponAttackMontage.Get() : nullptr;
+}
+
 void UComboComponent::UpdateAttackMontage(const FGameplayTag& NewKongFuGameplayTag)
 {
-	if (!NewKongFuGameplayTag.IsValid())
+	ActiveComboAsset = NewKongFuGameplayTag.IsValid() ? AttackMontageLookupMap.FindRef(NewKongFuGameplayTag).Get() : nullptr;
+	if (UDataAsset_ComboOfMontage* Asset = ActiveComboAsset.Get())
 	{
-		UE_LOG(LogZeroGCombo, Warning, TEXT("[UpdateAttackMontage] invalid tag"));
+		ResolveComboCacheFromAsset(Asset);
 		return;
 	}
 
-	// ★ O(1) 查找替代线性遍历
-	if (UDataAsset_ComboOfMontage* Asset = AttackMontageLookupMap.FindRef(NewKongFuGameplayTag))
+	// 未配置空手武学时清掉上一把武器的动作，避免继续使用旧连招。
+	LightAttackMontagesCurrentToPlay.Reset();
+	SpecialAttackMontagesCurrentToPlay.Reset();
+	KongFuAttackMontagesCurrentToPlay.Reset();
+	HeavyAttackStartMontageCurrentToPlay = nullptr;
+	HeavyAttackChargeMontageCurrentToPlay = nullptr;
+	HeavyAttackReleaseMontageCurrentToPlay = nullptr;
+	SpecialKongFuAttackMontageCurrentToPlay = nullptr;
+	SwitchWeaponAttackMontageCurrentToPlay = nullptr;
+	if (NewKongFuGameplayTag.IsValid())
 	{
-		UE_LOG(LogZeroGCombo, Log, TEXT("[UpdateAttackMontage] matched tag=%s, DataAsset=%s"), *NewKongFuGameplayTag.ToString(), *Asset->GetName());
-		ResolveComboCacheFromAsset(Asset);
-	}
-	else
-	{
-		UE_LOG(LogZeroGCombo, Warning, TEXT("[UpdateAttackMontage] NO match for tag=%s"), *NewKongFuGameplayTag.ToString());
+		UE_LOG(LogZeroGCombo, Warning, TEXT("No combo data for %s"), *NewKongFuGameplayTag.ToString());
 	}
 }
 
@@ -107,7 +110,7 @@ void UComboComponent::LoadDodgeMontageDataAsset()
     FStreamableManager& StreamableManager = UAssetManager::GetStreamableManager();
     const FSoftObjectPath AssetPath = DodgeMontageDataAsset.ToSoftObjectPath();
 
-    StreamableManager.RequestAsyncLoad(
+    DodgeDataHandle = StreamableManager.RequestAsyncLoad(
         AssetPath,
         FStreamableDelegate::CreateUObject(this, &UComboComponent::LoadDodgeMontage)
     );
@@ -125,6 +128,7 @@ void UComboComponent::LoadDodgeMontage()
 
     // 后续逻辑不变：收集蒙太奇软引用并异步加载，然后 OnMontageLoaded 里复制 DodgeMontageInfo
     TArray<FSoftObjectPath> MontageDataAssetPaths;
+    MontageDataAssetPaths.Add(DodgeMontageDataAsset.ToSoftObjectPath());
     for (const auto& [DodgeType, MontageInfoBase] : LoadedDodgeMontageDataAsset->DodgeMontageInfo.MontageInfoMap)
     {
         for (const auto& [Direction, MontageArray] : MontageInfoBase.DirectionMontageMap)
@@ -140,19 +144,9 @@ void UComboComponent::LoadDodgeMontage()
         }
     }
 
-    if (MontageDataAssetPaths.Num() > 0)
-    {
-        FStreamableManager& StreamableManager = UAssetManager::GetStreamableManager();
-        // ★ 独立 handle：不再与 Combo 共用，防止被 PreLoadAnimPaths 覆盖导致 Dodge 动画被 GC 回收
-        CachedDodgeStreamableHandle = StreamableManager.RequestAsyncLoad(
-            MontageDataAssetPaths,
-            FStreamableDelegate::CreateUObject(this, &UComboComponent::OnMontageLoaded)
-        );
-    }
-    else
-    {
-        OnMontageLoaded();
-    }
+    CachedDodgeStreamableHandle = UAssetManager::GetStreamableManager().RequestAsyncLoad(
+        MoveTemp(MontageDataAssetPaths), FStreamableDelegate::CreateUObject(this, &UComboComponent::OnMontageLoaded));
+    DodgeDataHandle.Reset();
 }
 
 
@@ -175,125 +169,86 @@ void UComboComponent::OnMontageLoaded()
 
 void UComboComponent::PreLoadComboAssetClasses()
 {
-	int32 ValidCount = 0;
-	for (const auto& Pair : AttackMontageDataAssets)
-		if (Pair.MontageDataAsset) ++ValidCount;
-
-	UE_LOG(LogZeroGCombo, Log, TEXT("[ComboComponent::PreLoad] BEGIN — %d DataAsset(s)"), ValidCount);
-
-	if (ValidCount == 0)
-	{
-		UE_LOG(LogZeroGCombo, Log, TEXT("[ComboComponent::PreLoad] END — nothing to preload"));
-		return;
-	}
-
-	TSharedPtr<int32> PendingCount = MakeShared<int32>(ValidCount);
-	// ★ 并行优化：边收集边累积动画路径，每个 DataAsset 完成时立即提取其动画引用
-	TSharedPtr<TSet<FSoftObjectPath>> AccumulatedAnimPaths = MakeShared<TSet<FSoftObjectPath>>();
-	TWeakObjectPtr<UComboComponent> WeakThis(this);
-
+	TSet<UDataAsset_ComboOfMontage*> Assets;
 	for (const FComboMontagePair& Pair : AttackMontageDataAssets)
 	{
-		if (!Pair.MontageDataAsset)
+		if (Pair.MontageDataAsset)
 		{
-			UE_LOG(LogZeroGCombo, Warning, TEXT("[ComboComponent::PreLoad] SKIP null DataAsset for tag=%s"), *Pair.KongFuTypeTag.ToString());
-			continue;
+			Assets.Add(Pair.MontageDataAsset);
 		}
+	}
 
-		FGameplayTag Tag = Pair.KongFuTypeTag;
-		FString AssetName = Pair.MontageDataAsset->GetName();
-		UDataAsset_ComboOfMontage* Asset = Pair.MontageDataAsset;
-		UE_LOG(LogZeroGCombo, Log, TEXT("[ComboComponent::PreLoad] loading DataAsset=%s tag=%s"), *AssetName, *Tag.ToString());
-
-		Asset->LoadAllClassesAsync([WeakThis, PendingCount, Tag, AssetName, Asset, AccumulatedAnimPaths]()
+	// LoadAllClassesAsync 也可能同步回调，先确定去重后的总数。
+	struct FPendingAnimations
+	{
+		int32 Remaining = 0;
+		TSet<FSoftObjectPath> Paths;
+	};
+	auto Pending = MakeShared<FPendingAnimations>();
+	Pending->Remaining = Assets.Num();
+	for (UDataAsset_ComboOfMontage* Source : Assets)
+	{
+		Source->LoadAllClassesAsync([WeakThis = MakeWeakObjectPtr(this), WeakAsset = MakeWeakObjectPtr(Source), Pending]()
 		{
-			UE_LOG(LogZeroGCombo, Log, TEXT("[ComboComponent::PreLoad] DONE DataAsset=%s tag=%s"), *AssetName, *Tag.ToString());
+			UComboComponent* Component = WeakThis.Get();
+			if (!Component) return;
 
-			// ★ 趁热打铁：BP 类刚加载完，立刻从该 DataAsset 收集动画路径
-			// 不等待其他 DataAsset，每个独立推进
-			for (uint8 TypeIdx = 0; TypeIdx < static_cast<uint8>(EComboAttackType::Count); ++TypeIdx)
+			if (UDataAsset_ComboOfMontage* Asset = WeakAsset.Get())
 			{
-				TArray<UGameplayMontage*> Montages;
-				Asset->GetMontagesByTypeInto(static_cast<EComboAttackType>(TypeIdx), Montages);
-				for (const UGameplayMontage* M : Montages)
+				// 在加载完成之前已经拔剑时，只刷新当前仍选中的武学。
+				if (Component->ActiveComboAsset.Get() == Asset)
 				{
-					if (M && !M->MontagePlayData.MontageToPlay.IsNull() && !M->MontagePlayData.MontageToPlay.IsValid())
+					Component->ResolveComboCacheFromAsset(Asset);
+				}
+
+				TArray<UGameplayMontage*> Montages;
+				for (uint8 Index = 0; Index < static_cast<uint8>(EComboAttackType::Count); ++Index)
+				{
+					Asset->GetMontagesByTypeInto(static_cast<EComboAttackType>(Index), Montages);
+					for (const UGameplayMontage* Montage : Montages)
 					{
-						AccumulatedAnimPaths->Add(M->MontagePlayData.MontageToPlay.ToSoftObjectPath());
+						if (Montage && !Montage->MontagePlayData.MontageToPlay.IsNull())
+						{
+							Pending->Paths.Add(Montage->MontagePlayData.MontageToPlay.ToSoftObjectPath());
+						}
 					}
 				}
 			}
 
-			(*PendingCount)--;
-			if (*PendingCount <= 0)
+			// 已在内存中的动画也要持有，避免换武器时覆盖上一次的加载句柄。
+			if (--Pending->Remaining == 0 && !Pending->Paths.IsEmpty())
 			{
-				if (UComboComponent* This = WeakThis.Get())
-				{
-					const double Elapsed = (FPlatformTime::Seconds() - This->BeginPlayTimestamp) * 1000.0;
-					UE_LOG(LogZeroGCombo, Log, TEXT("[Timeline] T=%.0fms  ALL DataAssets ready — bulk preloading %d animations"), Elapsed, AccumulatedAnimPaths->Num());
-					This->PreLoadAnimPaths(*AccumulatedAnimPaths);
-				}
+				Component->CachedComboStreamableHandle =
+					UAssetManager::GetStreamableManager().RequestAsyncLoad(Pending->Paths.Array());
 			}
 		});
 	}
-
-	UE_LOG(LogZeroGCombo, Log, TEXT("[ComboComponent::PreLoad] END — %d async loads dispatched (progressive collect)"), ValidCount);
-}
-
-void UComboComponent::PreLoadAnimPaths(const TSet<FSoftObjectPath>& AnimPaths)
-{
-	if (AnimPaths.IsEmpty())
-	{
-		UE_LOG(LogZeroGCombo, Log, TEXT("[PreLoadAnimPaths] all already loaded — nothing to do"));
-		return;
-	}
-
-	UE_LOG(LogZeroGCombo, Log, TEXT("[PreLoadAnimPaths] BEGIN — async loading %d animation(s)"), AnimPaths.Num());
-
-	TArray<FSoftObjectPath> PathArray;
-	PathArray.Reserve(AnimPaths.Num());
-	for (const FSoftObjectPath& Path : AnimPaths)
-	{
-		PathArray.Add(Path);
-	}
-
-	FStreamableManager& Streamable = UAssetManager::GetStreamableManager();
-	TWeakObjectPtr<UComboComponent> WeakThis(this);
-	CachedComboStreamableHandle = Streamable.RequestAsyncLoad(PathArray, [WeakThis, Count = PathArray.Num()]()
-	{
-		if (UComboComponent* This = WeakThis.Get())
-		{
-			const double Elapsed = (FPlatformTime::Seconds() - This->BeginPlayTimestamp) * 1000.0;
-			UE_LOG(LogZeroGCombo, Log, TEXT("[Timeline] T=%.0fms  Combo Animation READY (%d animations)"), Elapsed, Count);
-		}
-	});
 }
 
 void UComboComponent::ResolveComboCacheFromAsset(UDataAsset_ComboOfMontage* Asset)
 {
 	if (!Asset) return;
 
-	UE_LOG(LogZeroGCombo, Log, TEXT("[ResolveCache] populating from DataAsset=%s"), *Asset->GetName());
+	UE_LOG(LogZeroGCombo, Verbose, TEXT("[ResolveCache] populating from DataAsset=%s"), *Asset->GetName());
 
-	auto ResolveArray = [Asset](EComboAttackType Type, TArray<TObjectPtr<UGameplayMontage>>& Out)
+	TArray<UGameplayMontage*> Temp;
+	auto ResolveArray = [Asset, &Temp](EComboAttackType Type, TArray<TObjectPtr<UGameplayMontage>>& Out)
 	{
-		Out.Empty();
-		TArray<UGameplayMontage*> Temp;
+		Out.Reset();
 		Asset->GetMontagesByTypeInto(Type, Temp);
 		Out.Reserve(Temp.Num());
 		for (UGameplayMontage* M : Temp)
 		{
 			Out.Add(M);
 		}
-		UE_LOG(LogZeroGCombo, Log, TEXT("[ResolveCache]   %s = %d montages"), *UEnum::GetValueAsString(Type), Out.Num());
+		UE_LOG(LogZeroGCombo, Verbose, TEXT("[ResolveCache]   %s = %d montages"), *UEnum::GetValueAsString(Type), Out.Num());
 	};
 
-	auto ResolveSingle = [Asset](EComboAttackType Type, TObjectPtr<UGameplayMontage>& Out)
+	auto ResolveSingle = [Asset, &Temp](EComboAttackType Type, TObjectPtr<UGameplayMontage>& Out)
 	{
-		TArray<UGameplayMontage*> Temp;
 		Asset->GetMontagesByTypeInto(Type, Temp);
 		Out = (Temp.Num() > 0) ? Temp[0] : nullptr;
-		UE_LOG(LogZeroGCombo, Log, TEXT("[ResolveCache]   %s = %s"), *UEnum::GetValueAsString(Type), Out ? *Out->GetName() : TEXT("NULL"));
+		UE_LOG(LogZeroGCombo, Verbose, TEXT("[ResolveCache]   %s = %s"), *UEnum::GetValueAsString(Type), Out ? *Out->GetName() : TEXT("NULL"));
 	};
 
 	ResolveArray(EComboAttackType::LightAttack,         LightAttackMontagesCurrentToPlay);
@@ -305,139 +260,7 @@ void UComboComponent::ResolveComboCacheFromAsset(UDataAsset_ComboOfMontage* Asse
 	ResolveSingle(EComboAttackType::SpecialKongFuAttack, SpecialKongFuAttackMontageCurrentToPlay);
 	ResolveSingle(EComboAttackType::SwitchWeaponAttack, SwitchWeaponAttackMontageCurrentToPlay);
 
-	UE_LOG(LogZeroGCombo, Log, TEXT("[ResolveCache] DONE"));
-
-	PreLoadAnimationAssets();
-}
-
-void UComboComponent::PreLoadAllAnimationsFromAllAssets()
-{
-	// ★ 预收集 DataAsset 指针（GameThread 安全访问）
-	TArray<UDataAsset_ComboOfMontage*> Assets;
-	Assets.Reserve(AttackMontageDataAssets.Num());
-	for (const FComboMontagePair& Pair : AttackMontageDataAssets)
-	{
-		if (Pair.MontageDataAsset)
-		{
-			Assets.Add(Pair.MontageDataAsset);
-		}
-	}
-
-	if (Assets.IsEmpty())
-	{
-		UE_LOG(LogZeroGCombo, Log, TEXT("[PreLoadAllAnims] no DataAssets — nothing to do"));
-		return;
-	}
-
-	// ★ ParallelFor 并行收集动画路径 — 每个 DataAsset 独立，无竞争 ★
-	FCriticalSection PathLock;
-	TSet<FSoftObjectPath> AnimPaths;
-
-	ParallelFor(Assets.Num(), [&](int32 Index)
-	{
-		UDataAsset_ComboOfMontage* DataAsset = Assets[Index];
-		TArray<FSoftObjectPath> LocalPaths;
-
-		for (uint8 TypeIdx = 0; TypeIdx < static_cast<uint8>(EComboAttackType::Count); ++TypeIdx)
-		{
-			TArray<UGameplayMontage*> Montages;
-			DataAsset->GetMontagesByTypeInto(static_cast<EComboAttackType>(TypeIdx), Montages);
-			for (const UGameplayMontage* M : Montages)
-			{
-				if (M && !M->MontagePlayData.MontageToPlay.IsNull() && !M->MontagePlayData.MontageToPlay.IsValid())
-				{
-					LocalPaths.Add(M->MontagePlayData.MontageToPlay.ToSoftObjectPath());
-				}
-			}
-		}
-
-		// 临界区：合并到共享集合
-		FScopeLock Lock(&PathLock);
-		AnimPaths.Append(MoveTemp(LocalPaths));
-	});
-
-	if (AnimPaths.IsEmpty())
-	{
-		UE_LOG(LogZeroGCombo, Log, TEXT("[PreLoadAllAnims] all animations already loaded — nothing to do"));
-		return;
-	}
-
-	UE_LOG(LogZeroGCombo, Log, TEXT("[PreLoadAllAnims] BEGIN — async loading %d animation(s) from all DataAssets"), AnimPaths.Num());
-
-	TArray<FSoftObjectPath> PathArray;
-	PathArray.Reserve(AnimPaths.Num());
-	for (const FSoftObjectPath& Path : AnimPaths)
-	{
-		PathArray.Add(Path);
-	}
-
-	FStreamableManager& Streamable = UAssetManager::GetStreamableManager();
-	TWeakObjectPtr<UComboComponent> WeakThis(this);
-	CachedComboStreamableHandle = Streamable.RequestAsyncLoad(PathArray, [WeakThis, Count = PathArray.Num()]()
-	{
-		if (WeakThis.IsValid())
-		{
-			UE_LOG(LogZeroGCombo, Log, TEXT("[PreLoadAllAnims] DONE — %d animation(s) loaded"), Count);
-		}
-	});
-}
-
-void UComboComponent::PreLoadAnimationAssets()
-{
-	TSet<FSoftObjectPath> AnimPaths;
-
-	auto CollectFromArray = [&AnimPaths](const TArray<TObjectPtr<UGameplayMontage>>& Montages)
-	{
-		for (const auto& M : Montages)
-		{
-			if (M && !M->MontagePlayData.MontageToPlay.IsNull() && !M->MontagePlayData.MontageToPlay.IsValid())
-			{
-				AnimPaths.Add(M->MontagePlayData.MontageToPlay.ToSoftObjectPath());
-			}
-		}
-	};
-
-	auto CollectFromSingle = [&AnimPaths](const TObjectPtr<UGameplayMontage>& M)
-	{
-		if (M && !M->MontagePlayData.MontageToPlay.IsNull() && !M->MontagePlayData.MontageToPlay.IsValid())
-		{
-			AnimPaths.Add(M->MontagePlayData.MontageToPlay.ToSoftObjectPath());
-		}
-	};
-
-	CollectFromArray(LightAttackMontagesCurrentToPlay);
-	CollectFromArray(SpecialAttackMontagesCurrentToPlay);
-	CollectFromSingle(HeavyAttackStartMontageCurrentToPlay);
-	CollectFromSingle(HeavyAttackChargeMontageCurrentToPlay);
-	CollectFromSingle(HeavyAttackReleaseMontageCurrentToPlay);
-	CollectFromArray(KongFuAttackMontagesCurrentToPlay);
-	CollectFromSingle(SpecialKongFuAttackMontageCurrentToPlay);
-	CollectFromSingle(SwitchWeaponAttackMontageCurrentToPlay);
-
-	if (AnimPaths.IsEmpty())
-	{
-		UE_LOG(LogZeroGCombo, Log, TEXT("[PreLoadAnims] all already loaded — nothing to do"));
-		return;
-	}
-
-	UE_LOG(LogZeroGCombo, Log, TEXT("[PreLoadAnims] async loading %d animation(s)..."), AnimPaths.Num());
-
-	TArray<FSoftObjectPath> PathArray;
-	PathArray.Reserve(AnimPaths.Num());
-	for (const FSoftObjectPath& Path : AnimPaths)
-	{
-		PathArray.Add(Path);
-	}
-
-	FStreamableManager& Streamable = UAssetManager::GetStreamableManager();
-	TWeakObjectPtr<UComboComponent> WeakThis(this);
-	CachedComboStreamableHandle = Streamable.RequestAsyncLoad(PathArray, [WeakThis, Count = PathArray.Num()]()
-	{
-		if (WeakThis.IsValid())
-		{
-			UE_LOG(LogZeroGCombo, Log, TEXT("[PreLoadAnims] DONE — %d animation(s) loaded"), Count);
-		}
-	});
+	UE_LOG(LogZeroGCombo, Verbose, TEXT("[ResolveCache] DONE"));
 }
 
 void UComboComponent::DrawPreloadDebugHUD()

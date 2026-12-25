@@ -17,7 +17,7 @@
 #include "ProfilingDebugging/CpuProfilerTrace.h"
 
 #include "ZeroG/Gameplay/Helpers/TraceHelpers.h"
-#include "ZeroG/Gameplay/Interface/AttackSystemInterface.h"
+#include "ZeroG/Gameplay/Interface/AttackMeshCompInterface.h"
 
 
 UHitDetectionComponent::UHitDetectionComponent()
@@ -44,12 +44,13 @@ void UHitDetectionComponent::DoAttackTraceByDetectionType(const EDetectionType& 
 		return;
 	}
 
-	if (!HitDetectionInfoMap.Contains(DetectionType))
+	FDetectionInfo* Info = HitDetectionInfoMap.Find(DetectionType);
+	if (!Info)
 	{
 		UE_LOG(LogTemp, Warning, TEXT("Detection type not found"));
 		return;
 	}
-	FDetectionInfo& DetectionInfo = HitDetectionInfoMap[DetectionType];
+	FDetectionInfo& DetectionInfo = *Info;
 	if (DetectionInfo.SocketTags.IsEmpty())
 	{
 		UE_LOG(LogTemp, Warning, TEXT("DetectionInfo for DetectionType %d has empty SocketTags"), static_cast<uint8>(DetectionType));
@@ -69,7 +70,7 @@ void UHitDetectionComponent::DoAttackTraceByDetectionType(const EDetectionType& 
 		const FVector TraceEnd = DetectionInfo.SocketLocations[SocketName];
 		
 		// Step 1: Socket 链覆盖 — Sweep 自带路径检测
-		DoTraceByDetectionType(TraceStart, TraceEnd, DetectionType);
+		DoTraceBase(TraceStart, TraceEnd, DetectionInfo);
 		
 		// Step 2: 帧间移动补偿
 		const FVector* LastFramePos = DetectionInfo.LastSocketLocations.Find(SocketName);
@@ -87,33 +88,24 @@ void UHitDetectionComponent::DoAttackTraceByDetectionType(const EDetectionType& 
 				{
 					const float Alpha = static_cast<float>(Step)/static_cast<float>(Steps);
 					const FVector InterPos = FMath::Lerp(*LastFramePos,TraceEnd,Alpha);
-					DoTraceByDetectionType(LastStepPos,InterPos,DetectionType);
+					DoTraceBase(LastStepPos, InterPos, DetectionInfo);
 					LastStepPos = InterPos;
 				}
 			}
 			else
 			{
 				// ★ Sweep (Box/Sphere/Capsule) 自带路径检测，一次调用覆盖帧间移动，无需手动插值
-				DoTraceByDetectionType(*LastFramePos, TraceEnd, DetectionType);
+				DoTraceBase(*LastFramePos, TraceEnd, DetectionInfo);
 			}
 		}
 		
 		SocketName_Last = SocketName;
 	}
 	
-	DetectionInfo.LastSocketLocations = DetectionInfo.SocketLocations;
-}
-
-void UHitDetectionComponent::DoTraceByDetectionType(const FVector& Start, const FVector& End,
-                                                          const EDetectionType& DetectionType)
-{
-	if (!HitDetectionInfoMap.Contains(DetectionType))
+	for (const FName Name : DetectionInfo.SocketTags)
 	{
-		UE_LOG(LogTemp, Warning, TEXT("HitDetectionInfoMap does not contain DetectionType: %d"), static_cast<uint8>(DetectionType));
-		return;
+		DetectionInfo.LastSocketLocations.FindOrAdd(Name) = DetectionInfo.SocketLocations.FindChecked(Name);
 	}
-	FDetectionInfo& DetectionInfo = HitDetectionInfoMap[DetectionType];
-	DoTraceBase(Start, End, DetectionInfo);
 }
 
 void UHitDetectionComponent::DoTraceBase(const FVector& Start, const FVector& End,
@@ -419,12 +411,7 @@ void UHitDetectionComponent::OnPostMeshRefInitialization_Implementation()
 
 void UHitDetectionComponent::InitializeMeshRef()
 {
-	if (!GetOwner()->GetClass()->ImplementsInterface(UAttackSystemInterface::StaticClass()))
-	{
-		UE_LOG(LogTemp, Warning, TEXT("Owner actor does not implement IHitDetectionInterface!"));
-		return;
-	}
-	USkeletalMeshComponent* MeshComp = IAttackSystemInterface::Execute_InitializeMeshReference(GetOwner());
+	USkeletalMeshComponent* MeshComp = IAttackMeshCompInterface::GetAttackMeshComponent(GetOwner());
 	if (!MeshComp)
 	{
 		UE_LOG(LogTemp, Warning, TEXT("Failed to initialize mesh reference!"));
