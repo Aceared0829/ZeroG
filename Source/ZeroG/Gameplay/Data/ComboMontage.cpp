@@ -9,7 +9,10 @@
 #include "ZeroG/Gameplay/Components/AttackBoxComponent.h"
 #include "ZeroG/Gameplay/Components/ComboComponent.h"
 #include "ZeroG/Gameplay/Components/WeaponComponent.h"
-#include "ZeroG/Gameplay/Interface/AttackSystemInterface.h"
+#include "ZeroG/Gameplay/Interface/ComboCompInterface.h"
+#include "ZeroG/Gameplay/Interface/MotionWarpingCompInterface.h"
+#include "ZeroG/Gameplay/Interface/WeaponCompInterface.h"
+#include "ZeroG/Gameplay/Interface/AttackBoxCompInterface.h"
 
 UComboMontage::UComboMontage()
 	: MotionWarpingMaxDistance(100.0f)
@@ -28,16 +31,16 @@ void UComboMontage::AddMotionWarp_Implementation(AActor* OwnerActor)
 {
 	UE_LOG(LogZeroGCombo, Verbose, TEXT("[ComboMontage::AddWarp] START Montage=%s TaskName=%s"), *GetName(), *MontagePlayData.TaskInstanceName.ToString());
 
-	if (!OwnerActor || !OwnerActor->GetClass()->ImplementsInterface(UAttackSystemInterface::StaticClass()))
+	if (!IsValid(OwnerActor))
 	{
-		UE_LOG(LogZeroGCombo, Warning, TEXT("[ComboMontage::AddWarp] OwnerActor invalid or missing IAttackSystemInterface"));
+		UE_LOG(LogZeroGCombo, Warning, TEXT("[ComboMontage::AddWarp] OwnerActor invalid"));
 		return;
 	}
 
-	UMotionWarpingComponent* MotionWarpingComp = IAttackSystemInterface::Execute_GetMotionWarpingComponent(OwnerActor);
-	UAttackBoxComponent* AttackBoxComp = IAttackSystemInterface::Execute_GetAttackBoxComponent(OwnerActor);
-	UWeaponComponent* WeaponComp = IAttackSystemInterface::Execute_GetWeaponComponent(OwnerActor);
-	UComboComponent* ComboComp = IAttackSystemInterface::Execute_GetComboComponent(OwnerActor);
+	UMotionWarpingComponent* MotionWarpingComp = IMotionWarpingCompInterface::GetMotionWarpingComponent(OwnerActor);
+	UAttackBoxComponent* AttackBoxComp = IAttackBoxCompInterface::GetAttackBoxComponent(OwnerActor);
+	UWeaponComponent* WeaponComp = IWeaponCompInterface::GetWeaponComponent(OwnerActor);
+	UComboComponent* ComboComp = IComboCompInterface::GetComboComponent(OwnerActor);
 
 	if (!MotionWarpingComp || !AttackBoxComp || !WeaponComp)
 	{
@@ -87,13 +90,13 @@ void UComboMontage::RemoveMotionWarp_Implementation(AActor* OwnerActor)
 {
 	UE_LOG(LogZeroGCombo, Verbose, TEXT("[ComboMontage::RemoveWarp] TaskName=%s"), *MontagePlayData.TaskInstanceName.ToString());
 
-	if (!OwnerActor || !OwnerActor->GetClass()->ImplementsInterface(UAttackSystemInterface::StaticClass()))
+	if (!IsValid(OwnerActor))
 	{
-		UE_LOG(LogZeroGCombo, Warning, TEXT("[ComboMontage::RemoveWarp] OwnerActor invalid or missing IAttackSystemInterface"));
+		UE_LOG(LogZeroGCombo, Warning, TEXT("[ComboMontage::RemoveWarp] OwnerActor invalid"));
 		return;
 	}
 
-	UMotionWarpingComponent* MotionWarpingComp = IAttackSystemInterface::Execute_GetMotionWarpingComponent(OwnerActor);
+	UMotionWarpingComponent* MotionWarpingComp = IMotionWarpingCompInterface::GetMotionWarpingComponent(OwnerActor);
 	if (!MotionWarpingComp)
 	{
 		UE_LOG(LogZeroGCombo, Warning, TEXT("[ComboMontage::RemoveWarp] MotionWarpingComponent null for %s"), *OwnerActor->GetName());

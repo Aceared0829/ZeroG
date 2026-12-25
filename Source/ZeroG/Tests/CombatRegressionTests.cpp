@@ -5,6 +5,7 @@
 #if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
 
 #include "Misc/AutomationTest.h"
+#include "ZeroG/Boss/Giant.h"
 #include "AbilitySystemComponent.h"
 #include "Engine/World.h"
 #include "ZeroG/Gameplay/AnimNotify/AnimNotifyState_WeaponDoTrace.h"
@@ -15,7 +16,7 @@
 #include "ZeroG/Gameplay/Components/WeaponComponent.h"
 #include "ZeroG/Gameplay/Data/DataAsset_AttributeSet_PlayerState.h"
 #include "ZeroG/Gameplay/GameplayEffects/Components/GameplayEffectComponent_ResetKongFuState.h"
-#include "ZeroG/Gameplay/Interface/AttackSystemInterface.h"
+#include "ZeroG/Gameplay/Interface/ComboCompInterface.h"
 #include "ZeroG/Gameplay/Weapon.h"
 #include "ZeroG/Player/ZeroGCharacter.h"
 #include "ZeroG/Player/ZeroGPlayerState.h"
@@ -288,7 +289,12 @@ bool FZeroGKongFuResetEffectTest::RunTest(const FString& Parameters)
 
 	Character->ComboComp = Combo;
 	TestEqual(TEXT("有效路径的 ASC Avatar 为测试玩家"), ASC->GetAvatarActor(), static_cast<AActor*>(Character));
-	TestEqual(TEXT("反射接口返回真实玩家连段组件"), IAttackSystemInterface::Execute_GetComboComponent(Character), Combo);
+	TestEqual(TEXT("反射接口返回真实玩家连段组件"), IComboCompInterface::GetComboComponent(Character), Combo);
+	AGiant* Giant = GetMutableDefault<AGiant>();
+	TestTrue(TEXT("巨人支持武器接口"), Giant->Implements<UWeaponCompInterface>());
+	TestFalse(TEXT("巨人不声明连段能力"), Giant->Implements<UComboCompInterface>());
+	TestNull(TEXT("缺少连段接口时安全返回空"), IComboCompInterface::GetComboComponent(Giant));
+	TestNull(TEXT("空对象无法获取连段组件"), IComboCompInterface::GetComboComponent(nullptr));
 	ASC->ApplyGameplayEffectToSelf(ResetEffect, 1.0f, ASC->MakeEffectContext());
 	TestEqual(TEXT("有效玩家 GE 完成应用"), ASC->GetNumericAttributeBase(AttackAttribute), 14.0f);
 	TestEqual(TEXT("有效玩家武学连段归零"), Combo->KongFuAttackCount, 0);

@@ -15,6 +15,12 @@
 #include "ZeroG/Gameplay/Data/MontageData.h"
 #include "ZeroG/Gameplay/Data/kongFuData.h"
 #include "ZeroG/Gameplay/Interface/AttackSystemInterface.h"
+#include "ZeroG/Gameplay/Interface/ComboCompInterface.h"
+#include "ZeroG/Gameplay/Interface/MotionWarpingCompInterface.h"
+#include "ZeroG/Gameplay/Interface/WeaponCompInterface.h"
+#include "ZeroG/Gameplay/Interface/AttackBoxCompInterface.h"
+#include "ZeroG/Gameplay/Interface/HitDetectionCompInterface.h"
+#include "ZeroG/Gameplay/Interface/AttackMeshCompInterface.h"
 
 #include "ZeroG/Gameplay/Data/SwordQiSettings.h"
 #include "ZeroGCharacter.generated.h"
@@ -39,7 +45,13 @@ class UCameraShakeBase;
 struct FGameplayAbilityTargetDataHandle;
 
 UCLASS()
-class ZEROG_API AZeroGCharacter : public APlayerCharacter, public IAbilitySystemInterface, public IAttackSystemInterface
+class ZEROG_API AZeroGCharacter : public APlayerCharacter, public IAbilitySystemInterface, public IAttackSystemInterface,
+	public IComboCompInterface,
+	public IMotionWarpingCompInterface,
+	public IWeaponCompInterface,
+	public IAttackBoxCompInterface,
+	public IHitDetectionCompInterface,
+	public IAttackMeshCompInterface
 {
 	GENERATED_BODY()
 
@@ -247,7 +259,7 @@ public:
 	virtual UWeaponComponent* GetWeaponComponent_Implementation() override;
 	virtual UAttackBoxComponent* GetAttackBoxComponent_Implementation() override;
 	virtual UHitDetectionComponent* GetHitDetectionComponent_Implementation() const override;
-	virtual USkeletalMeshComponent* InitializeMeshReference_Implementation() override;
+	virtual USkeletalMeshComponent* GetAttackMeshComponent_Implementation() override;
 	virtual void StoreMontagePlayRate_Implementation(const float& InRate) override;
 	USkeletalMeshComponent* GetRetargetedMesh() const { return RetargetedSkeletalMeshComp; }
 };

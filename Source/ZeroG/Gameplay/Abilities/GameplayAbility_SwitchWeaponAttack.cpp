@@ -22,6 +22,8 @@
 #include "ZeroG/Gameplay/Data/GameplayMontage.h"
 #include "ZeroG/Gameplay/Data/LogZeroGCombo.h"
 #include "ZeroG/Gameplay/Interface/AttackSystemInterface.h"
+#include "ZeroG/Gameplay/Interface/ComboCompInterface.h"
+#include "ZeroG/Gameplay/Interface/WeaponCompInterface.h"
 #include "ZeroG/Player/ZeroGCharacter.h"
 
 UGameplayAbility_SwitchWeaponAttack::UGameplayAbility_SwitchWeaponAttack()
@@ -33,8 +35,7 @@ namespace
 {
 	AWeapon* GetSwitchTarget(AActor* Avatar)
 	{
-		if (!Avatar || !Avatar->Implements<UAttackSystemInterface>()) return nullptr;
-		const UWeaponComponent* Weapons = IAttackSystemInterface::Execute_GetWeaponComponent(Avatar);
+		const UWeaponComponent* Weapons = IWeaponCompInterface::GetWeaponComponent(Avatar);
 		if (!Weapons || Weapons->WillToEquipWeapon || !Weapons->GetAttachWeaponMeshComp()) return nullptr;
 		AWeapon* First = Weapons->FirstWeapon;
 		AWeapon* Second = Weapons->SecondWeapon;
@@ -63,7 +64,7 @@ bool UGameplayAbility_SwitchWeaponAttack::CanActivateAbility(const FGameplayAbil
 
 	const AWeapon* Target = GetSwitchTarget(Avatar);
 	if (!IsValid(Target)) return false;
-	const UComboComponent* Combo = IAttackSystemInterface::Execute_GetComboComponent(Avatar);
+	const UComboComponent* Combo = IComboCompInterface::GetComboComponent(Avatar);
 	const UGameplayMontage* Action = Combo ? Combo->FindSwitchAttack(Target->KongFuData.KongFuTypeTag) : nullptr;
 	if (!Action || Action->MontagePlayData.MontageToPlay.IsNull()) return false;
 
@@ -79,7 +80,7 @@ void UGameplayAbility_SwitchWeaponAttack::SelectMontageToPlay_Implementation()
 	PendingWeapon = GetSwitchTarget(GetAvatarActorFromActorInfo());
 	GameplayMontage = nullptr;
 	if (!PendingWeapon.IsValid()) return;
-	ComboComponent = IAttackSystemInterface::Execute_GetComboComponent(GetAvatarActorFromActorInfo());
+	ComboComponent = IComboCompInterface::GetComboComponent(GetAvatarActorFromActorInfo());
 	if (!ComboComponent.IsValid()) return;
 	GameplayMontage = ComboComponent->FindSwitchAttack(PendingWeapon->KongFuData.KongFuTypeTag);
 
@@ -127,8 +128,7 @@ void UGameplayAbility_SwitchWeaponAttack::OnMontageStarted_Implementation()
 {
 	// 基类负责唯一一次 CommitAbility，播放成功后再提交装备变化。
 	AActor* OwnerAvatar = GetAvatarActorFromActorInfo();
-	UWeaponComponent* Weapons = OwnerAvatar && OwnerAvatar->Implements<UAttackSystemInterface>()
-		? IAttackSystemInterface::Execute_GetWeaponComponent(OwnerAvatar) : nullptr;
+	UWeaponComponent* Weapons = IWeaponCompInterface::GetWeaponComponent(OwnerAvatar);
 	if (!Weapons || !PendingWeapon.IsValid() || !Weapons->CommitWeaponChange(PendingWeapon.Get()))
 	{
 		EndAbility(CurrentSpecHandle, CurrentActorInfo, CurrentActivationInfo, true, true);

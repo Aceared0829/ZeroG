@@ -51,6 +51,6 @@ private:
 	bool AreTextBlocksBound() const;
 
 	FIntVector DisplayedCounts = FIntVector::ZeroValue;
-	bool bHasLoggedMissingAttackSystem = false;
+	bool bHasLoggedMissingCombo = false;
 	bool bHasLoggedMissingBinding = false;
 };

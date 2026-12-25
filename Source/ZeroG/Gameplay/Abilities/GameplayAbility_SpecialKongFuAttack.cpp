@@ -17,6 +17,7 @@
 #include "ZeroG/Gameplay/Data/GameplayMontage.h"
 #include "ZeroG/Gameplay/Data/LogZeroGCombo.h"
 #include "ZeroG/Gameplay/Interface/AttackSystemInterface.h"
+#include "ZeroG/Gameplay/Interface/ComboCompInterface.h"
 
 // 检查技能是否可以激活
 bool UGameplayAbility_SpecialKongFuAttack::CanActivateAbility(const FGameplayAbilitySpecHandle Handle,
@@ -40,8 +41,7 @@ bool UGameplayAbility_SpecialKongFuAttack::CanActivateAbility(const FGameplayAbi
 	AActor* Avatar = ActorInfo->AvatarActor.Get();
 	UAbilitySystemComponent* ASC = ActorInfo->AbilitySystemComponent.Get();
 
-	if (!Avatar || !Avatar->Implements<UAttackSystemInterface>()) return false;
-	const UComboComponent* Combo = IAttackSystemInterface::Execute_GetComboComponent(Avatar);
+	const UComboComponent* Combo = IComboCompInterface::GetComboComponent(Avatar);
 	if (!Combo || !Combo->SpecialKongFuAttackMontageCurrentToPlay) return false;
 
 	// 检查各种状态标签
@@ -93,13 +93,13 @@ void UGameplayAbility_SpecialKongFuAttack::SelectMontageToPlay_Implementation()
 	}
 
 	// 获取连击组件
-	if (!AvatarActor->GetClass()->ImplementsInterface(UAttackSystemInterface::StaticClass()))
+	if (!AvatarActor->GetClass()->ImplementsInterface(UComboCompInterface::StaticClass()))
 	{
-		UE_LOG(LogTemp, Warning, TEXT("UGameplayAbility_SpecialKongFuAttack::SelectMontageToPlay_Implementation AvatarActor does not implement IAttackSystemInterface"));
+		UE_LOG(LogTemp, Warning, TEXT("UGameplayAbility_SpecialKongFuAttack::SelectMontageToPlay_Implementation AvatarActor does not implement IComboCompInterface"));
 		return;
 	}
 	
-	ComboComponent = IAttackSystemInterface::Execute_GetComboComponent(AvatarActor);
+	ComboComponent = IComboCompInterface::GetComboComponent(AvatarActor);
 	if (!ComboComponent.IsValid())
 	{
 		UE_LOG(LogTemp, Warning, TEXT("UGameplayAbility_SpecialKongFuAttack::SelectMontageToPlay_Implementation ComboComponent is null"));
@@ -161,12 +161,12 @@ void UGameplayAbility_SpecialKongFuAttack::OnMontageStarted_Implementation()
 	// 验证连击组件
 	if (!ComboComponent.IsValid())
 	{
-		if (!AvatarActor->GetClass()->ImplementsInterface(UAttackSystemInterface::StaticClass()))
+		if (!AvatarActor->GetClass()->ImplementsInterface(UComboCompInterface::StaticClass()))
 		{
-			UE_LOG(LogTemp, Warning, TEXT("UGameplayAbility_SpecialKongFuAttack::OnMontageStarted_Implementation AvatarActor does not implement IAttackSystemInterface"));
+			UE_LOG(LogTemp, Warning, TEXT("UGameplayAbility_SpecialKongFuAttack::OnMontageStarted_Implementation AvatarActor does not implement IComboCompInterface"));
 			return;
 		}
-		ComboComponent = IAttackSystemInterface::Execute_GetComboComponent(AvatarActor);
+		ComboComponent = IComboCompInterface::GetComboComponent(AvatarActor);
 		if (!ComboComponent.IsValid())
 		{
 			UE_LOG(LogTemp, Warning, TEXT("UGameplayAbility_SpecialKongFuAttack::OnMontageStarted_Implementation ComboComponent is invalid"));

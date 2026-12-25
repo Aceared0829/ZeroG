@@ -318,11 +318,6 @@ void AGiant::ActorBeDamaged(const FHitResult& HitResult)
 		OwnerAbilitySystemCompRef->MakeEffectContext());
 }
 
-UComboComponent* AGiant::GetComboComponent_Implementation()
-{
-	return nullptr;
-}
-
 UMotionWarpingComponent* AGiant::GetMotionWarpingComponent_Implementation()
 {
 	return MotionWarpingComponent;
@@ -344,7 +339,7 @@ UHitDetectionComponent* AGiant::GetHitDetectionComponent_Implementation() const
 	return HitDetectionComp;
 }
 
-USkeletalMeshComponent* AGiant::InitializeMeshReference_Implementation()
+USkeletalMeshComponent* AGiant::GetAttackMeshComponent_Implementation()
 {
 	return GetMesh();
 }

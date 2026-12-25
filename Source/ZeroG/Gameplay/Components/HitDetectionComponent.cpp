@@ -17,7 +17,7 @@
 #include "ProfilingDebugging/CpuProfilerTrace.h"
 
 #include "ZeroG/Gameplay/Helpers/TraceHelpers.h"
-#include "ZeroG/Gameplay/Interface/AttackSystemInterface.h"
+#include "ZeroG/Gameplay/Interface/AttackMeshCompInterface.h"
 
 
 UHitDetectionComponent::UHitDetectionComponent()
@@ -411,12 +411,7 @@ void UHitDetectionComponent::OnPostMeshRefInitialization_Implementation()
 
 void UHitDetectionComponent::InitializeMeshRef()
 {
-	if (!GetOwner()->GetClass()->ImplementsInterface(UAttackSystemInterface::StaticClass()))
-	{
-		UE_LOG(LogTemp, Warning, TEXT("Owner actor does not implement IHitDetectionInterface!"));
-		return;
-	}
-	USkeletalMeshComponent* MeshComp = IAttackSystemInterface::Execute_InitializeMeshReference(GetOwner());
+	USkeletalMeshComponent* MeshComp = IAttackMeshCompInterface::GetAttackMeshComponent(GetOwner());
 	if (!MeshComp)
 	{
 		UE_LOG(LogTemp, Warning, TEXT("Failed to initialize mesh reference!"));

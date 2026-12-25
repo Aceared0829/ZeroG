@@ -23,6 +23,8 @@
 #include "ZeroG/Gameplay/Data/GameplayMontage.h"
 #include "ZeroG/Gameplay/Data/LogZeroGCombo.h"
 #include "ZeroG/Gameplay/Interface/AttackSystemInterface.h"
+#include "ZeroG/Gameplay/Interface/ComboCompInterface.h"
+#include "ZeroG/Gameplay/Interface/WeaponCompInterface.h"
 
 // 检查技能是否可以激活
 bool UGameplayAbility_KongFuAttack::CanActivateAbility(const FGameplayAbilitySpecHandle Handle,
@@ -49,8 +51,7 @@ bool UGameplayAbility_KongFuAttack::CanActivateAbility(const FGameplayAbilitySpe
 	AActor* Avatar = ActorInfo->AvatarActor.Get();
 	UAbilitySystemComponent* ASC = ActorInfo->AbilitySystemComponent.Get();
 
-	if (!Avatar || !Avatar->Implements<UAttackSystemInterface>()) return false;
-	const UComboComponent* Combo = IAttackSystemInterface::Execute_GetComboComponent(Avatar);
+	const UComboComponent* Combo = IComboCompInterface::GetComboComponent(Avatar);
 	if (!Combo || Combo->KongFuAttackMontagesCurrentToPlay.IsEmpty()) return false;
 	// 正式冷却由 GE 重置段数。中途换武器不能把上一把剑的第二段带给新武器。
 	if (ASC->HasMatchingGameplayTag(FComboGameplayTag::TAG_KongFuAttackProcessCDTag) && Combo->KongFuAttackCount == 0)
@@ -105,12 +106,12 @@ void UGameplayAbility_KongFuAttack::SelectMontageToPlay_Implementation()
 	}
 
 	//获取连击组件,如果没有连击组件则直接返回
-	if (!AvatarActor->GetClass()->ImplementsInterface(UAttackSystemInterface::StaticClass()))
+	if (!AvatarActor->GetClass()->ImplementsInterface(UComboCompInterface::StaticClass()))
 	{
-		UE_LOG(LogTemp,Warning,TEXT("UGameplayAbility_KongFuAttack::SelectMontageToPlay_Implementation AvatarActor does not implement IAttackSystemInterface"));
+		UE_LOG(LogTemp,Warning,TEXT("UGameplayAbility_KongFuAttack::SelectMontageToPlay_Implementation AvatarActor does not implement IComboCompInterface"));
 		return;
 	}
-	ComboComponent = IAttackSystemInterface::Execute_GetComboComponent(AvatarActor);
+	ComboComponent = IComboCompInterface::GetComboComponent(AvatarActor);
 	if (!ComboComponent.IsValid())
 	{
 		UE_LOG(LogTemp, Warning, TEXT("UGameplayAbility_KongFuAttack::SelectMontageToPlay_Implementation ComboComponent is null"));
@@ -210,12 +211,12 @@ void UGameplayAbility_KongFuAttack::OnMontageStarted_Implementation()
 	}
 	if (!ComboComponent.IsValid())
 	{
-		if (!AvatarActor->GetClass()->ImplementsInterface(UAttackSystemInterface::StaticClass()))
+		if (!AvatarActor->GetClass()->ImplementsInterface(UComboCompInterface::StaticClass()))
 		{
-			UE_LOG(LogTemp, Warning, TEXT("UGameplayAbility_KongFuAttack::OnMontageStarted_Implementation AvatarActor does not implement IAttackSystemInterface"));
+			UE_LOG(LogTemp, Warning, TEXT("UGameplayAbility_KongFuAttack::OnMontageStarted_Implementation AvatarActor does not implement IComboCompInterface"));
 			return;
 		}
-		ComboComponent = IAttackSystemInterface::Execute_GetComboComponent(AvatarActor);
+		ComboComponent = IComboCompInterface::GetComboComponent(AvatarActor);
 		if (!ComboComponent.IsValid())
 		{
 			// 连击组件无效，无法推进武学击段数
@@ -245,13 +246,13 @@ void UGameplayAbility_KongFuAttack::OnMontageStarted_Implementation()
 	}
 	
 	//蒙太奇动画开始之后，储存当前动画蒙太奇播放速率，为卡刀手感做准备
-	if (!AvatarActor->GetClass()->ImplementsInterface(UAttackSystemInterface::StaticClass()))
+	if (!AvatarActor->GetClass()->ImplementsInterface(UWeaponCompInterface::StaticClass()))
 	{
 		// 角色未实现攻击系统接口，无法访问武器与攻击数据
-		UE_LOG(LogTemp, Warning, TEXT("UGameplayAbility_KongFuAttack::OnMontageStarted_Implementation Avatar does not implement AttackSystemInterface"));
+		UE_LOG(LogTemp, Warning, TEXT("UGameplayAbility_KongFuAttack::OnMontageStarted_Implementation Avatar does not implement WeaponCompInterface"));
 		return;
 	}
-	UWeaponComponent* WeaponComponent = IAttackSystemInterface::Execute_GetWeaponComponent(AvatarActor);
+	UWeaponComponent* WeaponComponent = IWeaponCompInterface::GetWeaponComponent(AvatarActor);
 	if (!WeaponComponent)
 	{
 		// 武器组件无效，后续武学击数据无法正常同步

@@ -823,7 +823,7 @@ UHitDetectionComponent* AZeroGCharacter::GetHitDetectionComponent_Implementation
 	return HitDetectionComp;
 }
 
-USkeletalMeshComponent* AZeroGCharacter::InitializeMeshReference_Implementation()
+USkeletalMeshComponent* AZeroGCharacter::GetAttackMeshComponent_Implementation()
 {
 	return GetRetargetedMesh() ? GetRetargetedMesh() : GetMesh();
 }
